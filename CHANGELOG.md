@@ -3,6 +3,16 @@
 What changed in each version of Snaply. The app shows its version at the top
 of the window.
 
+## 1.2 — 2026-12-11
+
+- The colours of the iPhone photos arrive right. The app kept the Display P3
+numbers and lost the colour profile on the way to Instagram: the photo came
+out dull. Now it turns the colours into sRGB, so they look the same in every
+program and on Instagram, and the preview shows what you will post.
+- The folder of the converted photos no longer grows. The app deletes the JPG
+it made for a HEIC when you remove the photo from the list or when you post
+it. Your HEIC file stays where it is.
+
 ## 1.1 — 2026-12-11
 
 - Photos in HEIC and HEIF, as an iPhone saves them. The app used to reject
