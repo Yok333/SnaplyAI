@@ -10,7 +10,10 @@ post them to your Instagram account: to the profile or to a story.
 
 How to install
 --------------
-1. Double-click "Snaply Setup.exe".
+Download the two programs from the Releases page of the project:
+https://github.com/Yok333/snaply/releases
+
+1. Double-click "Snaply-Setup.exe".
 2. Keep "Create a shortcut on the Desktop" if you want one there.
 3. Press "Install". The app goes in your own folder, with no administrator:
    C:\Users\YourName\AppData\Local\Programs\Snaply
