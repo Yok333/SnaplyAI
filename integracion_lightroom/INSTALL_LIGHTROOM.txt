@@ -1,0 +1,85 @@
+PLUGIN FOR LIGHTROOM CLASSIC
+============================
+
+With this plugin, Lightroom opens the app with the photos already loaded
+when the export finishes. One click on "Export" and the photos appear in
+the app.
+
+The plugin folder is:  PublicarEnInstagram.lrplugin
+Do not change the folder name or the file names inside it.
+
+
+INSTALL (only once)
+-------------------
+1. Copy the folder "PublicarEnInstagram.lrplugin" to a fixed place, for
+   example: C:\Users\YourName\Documents\PublicarEnInstagram.lrplugin
+   Do not move it later.
+
+2. Open Lightroom Classic.
+
+3. Menu: File > Plug-in Manager.
+
+4. Press "Add".
+
+5. Find the folder you copied and open it. Choose the file "Info.lua" and
+   press Open.
+   - If Lightroom lets you choose the folder, choose
+     "PublicarEnInstagram.lrplugin".
+
+6. "Publish to Instagram" must appear in the list. Press "Done".
+
+If you get an error, check that the folder ends in .lrplugin and that
+Info.lua is inside it.
+
+
+TELL LIGHTROOM WHERE THE APP IS
+-------------------------------
+You do not need to do anything the first time. If the plugin does not find
+the app, it shows a dialog to choose the file "Snaply.exe".
+When you choose it, the plugin opens the app and saves the path in
+"ruta_app.txt". Next time it does not ask again.
+
+If you cancel the dialog, the app does not open. You can type the path by
+hand in "ruta_app.txt", in one line. Example:
+
+    C:\Users\YourName\Desktop\Snaply.exe
+
+If the saved path stops working (for example, if you move the .exe), the
+plugin looks for "Snaply.exe" in the plugin folder, in its
+parent folder, on the Desktop and in Documents. If it does not find it, it
+shows the dialog again.
+
+
+USE IT
+------
+1. Select the photos in Lightroom.
+
+2. Menu: File > Export.
+
+3. In the right panel:
+   - Image format: JPEG. Quality 85 or more.
+   - Size: no change, or maximum width 1440 px.
+   - Destination: any. The photos are also saved there.
+   - At the bottom, in "After Export", choose:
+     "Publish to Instagram: open the app".
+
+4. Press "Export". Lightroom exports and opens the app with those photos.
+
+5. Save this as a preset: in the Export dialog, press "Add" next to "User
+   Presets" and name it "Instagram". Next time: preset "Instagram" and
+   Export.
+
+In the app you only press "Connect" (if needed) and "Publish".
+
+
+IF IT DOES NOT WORK
+-------------------
+- The option does not appear in "After Export": the plugin is not
+  installed. Repeat steps 3 to 6.
+- It asks for the app on every export: the dialog was cancelled. Export
+  again and choose the .exe. You can also type the path in ruta_app.txt.
+- Lightroom does not open the app: read the log in
+    C:\Users\YourName\Documents\LrClassicLogs\PublicarEnInstagram.log
+- If you export TIFF, RAW or DNG, the app cannot read them. Export as JPEG.
+
+Works with Lightroom Classic 6 and later, on Windows.

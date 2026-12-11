@@ -1,0 +1,26 @@
+# Datos privados de la app: sesión, contraseña, historial. Nunca se suben.
+datos/
+*.bin
+sesion.json
+usuario.txt
+huellas.txt
+
+# Programas ya compilados y pesados. Para eso están las Releases de GitHub.
+*.exe
+*.spec
+build/
+dist/
+__pycache__/
+*.pyc
+
+# La app de Android todavía no está en este repositorio.
+# Quita estas dos líneas cuando quieras subirla.
+android/
+Snaply.apk
+
+# Cosas de Windows
+Thumbs.db
+desktop.ini
+
+# Lo escribe la app con la ruta del .exe en cada PC.
+integracion_lightroom/PublicarEnInstagram.lrplugin/ruta_app.txt

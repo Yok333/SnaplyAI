@@ -1,0 +1,4 @@
+instagrapi>=3.2.26
+Pillow>=13.0.0
+requests>=2.31
+tkinterdnd2>=0.7.0
