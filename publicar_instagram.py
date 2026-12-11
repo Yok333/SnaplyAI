@@ -7,6 +7,7 @@ to the feed, as a carousel, or to a story.
 
 import ctypes
 import hashlib
+import io
 import json
 import queue
 import re
@@ -32,7 +33,10 @@ except Exception:  # noqa: BLE001 - si falta el paquete, la app funciona igual
     DND_FILES = None
     TkinterDnD = None
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk, UnidentifiedImageError
+from PIL import (
+    Image, ImageCms, ImageDraw, ImageFont, ImageOps, ImageTk,
+    UnidentifiedImageError,
+)
 
 try:
     from pillow_heif import register_heif_opener
@@ -431,6 +435,7 @@ def convertir_heic(ruta):
                 imagen = fondo
             else:
                 imagen = imagen.convert("RGB")
+            imagen, perfil = pasar_a_srgb(imagen, perfil)
             huella = hashlib.sha1(
                 str(origen.resolve()).lower().encode("utf-8")
             ).hexdigest()[:8]
@@ -449,12 +454,37 @@ def convertir_heic(ruta):
         return None
 
 
+def pasar_a_srgb(imagen, perfil):
+    """Pasa la foto a sRGB para que el color se vea igual en todas partes.
+
+    Muchas fotos de iPhone vienen en Display P3. Instagram quita el perfil al
+    subir la foto, y sin perfil todos los programas suponen sRGB: los colores
+    salen apagados. Con esto los números ya son sRGB y el perfil no hace falta.
+    Devuelve (imagen, None) si cambió los colores; si no, (imagen, perfil).
+    """
+    if not perfil:
+        return imagen, perfil
+    try:
+        origen = ImageCms.ImageCmsProfile(io.BytesIO(perfil))
+        if "srgb" in ImageCms.getProfileDescription(origen).lower():
+            return imagen, perfil
+        destino = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
+        convertida = ImageCms.profileToProfile(
+            imagen.convert("RGB"), origen, destino,
+            renderingIntent=0, outputMode="RGB",
+        )
+        return convertida, None
+    except (OSError, ValueError, TypeError, ImageCms.PyCMSError):
+        return imagen, perfil
+
+
 def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
                   posicion="abajo_derecha", estilo=None):
     """Copia la foto como JPEG, ajustada y con la firma si se pidió."""
     with Image.open(origen) as original:
         perfil = original.info.get("icc_profile")
         imagen = ajustar_imagen(original, borde_blanco)
+    imagen, perfil = pasar_a_srgb(imagen, perfil)
     imagen = dibujar_firma(imagen, firma, posicion, estilo)
 
     destino = Path(carpeta) / (Path(origen).stem + ".jpg")
