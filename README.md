@@ -4,6 +4,11 @@ Publish photos to Instagram from Windows, with a white border and your signature
 
 <p align="center"><img src="logo.png" alt="Snaply" width="320"></p>
 
+<p align="center"><img src="screenshot.png" alt="The Snaply window, with three photos, the white border and the signature" width="820"></p>
+
+<p align="center"><i>The Snaply window: your photos, the preview with the white border
+and the signature, the text of the post, and the publish options.</i></p>
+
 ## Download and install
 
 1. Open the [latest release](https://github.com/Yok333/snaply/releases/latest).
