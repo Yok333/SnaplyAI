@@ -86,7 +86,8 @@ jobs:
         shell: bash
         run: |
           cd salida
-          sha256sum Snaply.exe Snaply-Setup.exe | tee ../SUMAS.txt
+          # sha256sum marca los archivos con *: sale un nombre como *Snaply.exe.
+          sha256sum Snaply.exe Snaply-Setup.exe | sed 's/ \*/  /' | tee ../SUMAS.txt
           cat ../SUMAS.txt
 
       - name: Release
