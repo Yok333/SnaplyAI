@@ -492,6 +492,7 @@ Snaply Setup.exe        The installer. It copies the program to your user
                         folder, makes the shortcuts and removes it.
 Snaply.exe              The program, to use it without installing.
 README.txt              These instructions.
+LICENSE                 The MIT license of the project.
 logo.png                The logo of the app, at the top of the window.
 icono.ico               The icon of the app, in Windows.
 datos/                  Saved user, session, posted photos, hashtags, texts
@@ -502,3 +503,10 @@ integracion_lightroom/  The Lightroom Classic plugin and its steps.
 publicar_instagram.py   The source code (not needed to use the app).
 iniciar.bat             Opens the source code. Needs Python.
 requirements.txt        Libraries for the source code.
+
+
+License
+-------
+Snaply is free and open software, under the MIT license. You can read it in
+"LICENSE". You can use it, copy it, change it and sell it, also in your own
+projects. Keep the copyright notice and the license text.
