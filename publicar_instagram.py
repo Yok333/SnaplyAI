@@ -422,6 +422,7 @@ def convertir_heic(ruta):
     origen = Path(ruta)
     try:
         with Image.open(origen) as abierta:
+            perfil = abierta.info.get("icc_profile")
             imagen = ImageOps.exif_transpose(abierta)
             if imagen.mode in ("RGBA", "LA", "P"):
                 imagen = imagen.convert("RGBA")
@@ -439,7 +440,10 @@ def convertir_heic(ruta):
             if (destino.exists()
                     and destino.stat().st_mtime >= origen.stat().st_mtime):
                 return destino
-            imagen.save(destino, "JPEG", quality=92)
+            if perfil:
+                imagen.save(destino, "JPEG", quality=92, icc_profile=perfil)
+            else:
+                imagen.save(destino, "JPEG", quality=92)
             return destino
     except (OSError, ValueError, UnidentifiedImageError):
         return None
@@ -449,6 +453,7 @@ def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
                   posicion="abajo_derecha", estilo=None):
     """Copia la foto como JPEG, ajustada y con la firma si se pidió."""
     with Image.open(origen) as original:
+        perfil = original.info.get("icc_profile")
         imagen = ajustar_imagen(original, borde_blanco)
     imagen = dibujar_firma(imagen, firma, posicion, estilo)
 
@@ -457,7 +462,10 @@ def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
     while destino.exists():
         destino = Path(carpeta) / (Path(origen).stem + f"_{numero}.jpg")
         numero += 1
-    imagen.save(destino, "JPEG", quality=92)
+    if perfil:
+        imagen.save(destino, "JPEG", quality=92, icc_profile=perfil)
+    else:
+        imagen.save(destino, "JPEG", quality=92)
     return destino
 
 
