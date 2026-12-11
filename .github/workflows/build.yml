@@ -50,7 +50,8 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onefile --windowed
           --name "Snaply" --icon icono.ico
           --add-data "icono.ico;." --add-data "logo.png;."
-          --collect-all tkinterdnd2 publicar_instagram.py
+          --collect-all tkinterdnd2 --collect-all pillow_heif
+          publicar_instagram.py
 
       - name: Build the installer
         shell: bash

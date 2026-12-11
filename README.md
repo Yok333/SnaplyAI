@@ -36,7 +36,8 @@ new programs that few people have downloaded yet.
 
 ## What it does
 
-- Pick one or many photos from your computer.
+- Pick one or many photos from your computer, also the HEIC and HEIF photos
+  of an iPhone: Snaply turns them into JPG when you add them.
 - Make each photo square with a white border, as the Instagram feed shows it.
 - Write your name in a corner of every photo, as a signature.
 - Write the text of the post, with hashtags. Snaply counts the 2200 characters.

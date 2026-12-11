@@ -34,6 +34,14 @@ except Exception:  # noqa: BLE001 - si falta el paquete, la app funciona igual
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk, UnidentifiedImageError
 
+try:
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+    HEIF_DISPONIBLE = True
+except Exception:  # noqa: BLE001 - sin la libreria, el HEIC se rechaza como antes
+    HEIF_DISPONIBLE = False
+
 import requests
 
 from instagrapi import Client
@@ -150,7 +158,8 @@ def descifrar_clave(datos):
 NO_SOPORTADAS = (".heic", ".heif")
 SUFIJOS = (".jpg", ".jpeg", ".png", ".webp", ".bmp") + NO_SOPORTADAS
 EXTENSIONES = tuple(
-    "*" + sufijo for sufijo in SUFIJOS if sufijo not in NO_SOPORTADAS
+    "*" + sufijo for sufijo in SUFIJOS
+    if sufijo not in NO_SOPORTADAS or HEIF_DISPONIBLE
 )
 MAX_TEXTO = 2200
 MAX_HASHTAGS = 30        # los que acepta Instagram en un pie de foto
@@ -400,6 +409,40 @@ def dibujar_firma(imagen, texto, posicion="abajo_derecha", estilo=None):
     )
     base = imagen.convert("RGBA")
     return Image.alpha_composite(base, capa).convert("RGB")
+
+
+def convertir_heic(ruta):
+    """Convierte una foto HEIC o HEIF a JPG y devuelve la ruta del JPG.
+
+    El JPG va a la carpeta de datos, con un nombre fijo para cada foto, así al
+    añadirla otra vez no se repite. Si no se puede abrir, devuelve None.
+    """
+    if not HEIF_DISPONIBLE:
+        return None
+    origen = Path(ruta)
+    try:
+        with Image.open(origen) as abierta:
+            imagen = ImageOps.exif_transpose(abierta)
+            if imagen.mode in ("RGBA", "LA", "P"):
+                imagen = imagen.convert("RGBA")
+                fondo = Image.new("RGB", imagen.size, (255, 255, 255))
+                fondo.paste(imagen, mask=imagen.split()[-1])
+                imagen = fondo
+            else:
+                imagen = imagen.convert("RGB")
+            huella = hashlib.sha1(
+                str(origen.resolve()).lower().encode("utf-8")
+            ).hexdigest()[:8]
+            carpeta = DATA_DIR / "convertidas"
+            carpeta.mkdir(parents=True, exist_ok=True)
+            destino = carpeta / f"{origen.stem}-{huella}.jpg"
+            if (destino.exists()
+                    and destino.stat().st_mtime >= origen.stat().st_mtime):
+                return destino
+            imagen.save(destino, "JPEG", quality=92)
+            return destino
+    except (OSError, ValueError, UnidentifiedImageError):
+        return None
 
 
 def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
@@ -2100,7 +2143,7 @@ class App:
             self.escribir(f"{nuevas} photo(s) dropped into the list.")
         elif self.rechazadas:
             self.estado(
-                "HEIC photos are not supported. Export them as JPG.", "#a55"
+                "A HEIC photo could not be converted. Export it as JPG.", "#a55"
             )
         else:
             self.estado("No new photos in what you dropped.", "#a55")
@@ -2136,12 +2179,15 @@ class App:
         for ruta in rutas:
             texto = str(ruta)
             if Path(texto).suffix.lower() in NO_SOPORTADAS:
-                clave = self._clave_ruta(texto)
-                if clave not in self.avisadas:
-                    self.avisadas.add(clave)
-                    self.rechazadas += 1
-                    rechazo = rechazo or texto
-                continue
+                convertida = convertir_heic(texto)
+                if not convertida:
+                    clave = self._clave_ruta(texto)
+                    if clave not in self.avisadas:
+                        self.avisadas.add(clave)
+                        self.rechazadas += 1
+                        rechazo = rechazo or texto
+                    continue
+                texto = str(convertida)
             if texto in self.fotos or not Path(texto).is_file():
                 continue
             clave = self._clave_ruta(texto)
@@ -2171,13 +2217,13 @@ class App:
             self.estado(f"{len(self.fotos)} photo(s) ready.", "#333")
         if self.rechazadas == 1:
             self.escribir(
-                f"Not added {Path(rechazo).name}: the app does not open HEIC "
-                "photos. Export them as JPG."
+                f"Not added {Path(rechazo).name}: the HEIC photo could not be "
+                "converted to JPG. Export it as JPG."
             )
         elif self.rechazadas > 1:
             self.escribir(
-                f"{self.rechazadas} HEIC photos were not added. The app does not "
-                "open HEIC photos: export them as JPG."
+                f"{self.rechazadas} HEIC photos could not be converted to JPG. "
+                "Export them as JPG."
             )
         if repetidas == 1:
             self.escribir(
