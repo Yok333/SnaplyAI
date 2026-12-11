@@ -454,6 +454,29 @@ def convertir_heic(ruta):
         return None
 
 
+def carpeta_convertidas():
+    """Carpeta donde la app guarda los JPG que crea para las fotos HEIC."""
+    return DATA_DIR / "convertidas"
+
+
+def es_convertida(ruta):
+    """Dice si la foto es un JPG que la app creó para una foto HEIC."""
+    try:
+        return Path(ruta).resolve().parent == carpeta_convertidas().resolve()
+    except OSError:
+        return False
+
+
+def borrar_convertida(ruta):
+    """Borra el JPG creado para una foto HEIC. Si no está, no pasa nada."""
+    if not es_convertida(ruta):
+        return
+    try:
+        Path(ruta).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def pasar_a_srgb(imagen, perfil):
     """Pasa la foto a sRGB para que el color se vea igual en todas partes.
 
@@ -2404,15 +2427,18 @@ class App:
         if not seleccion:
             return
         for indice in seleccion:
-            self.ignoradas.add(self._clave_ruta(self.fotos[indice]))
+            ruta = self.fotos[indice]
+            self.ignoradas.add(self._clave_ruta(ruta))
             self.lista.delete(indice)
             del self.fotos[indice]
+            borrar_convertida(ruta)
         self.escribir(f"{len(seleccion)} photo(s) removed from the list.")
         self._mostrar_vista()
 
     def limpiar_fotos(self):
         for ruta in self.fotos:
             self.ignoradas.add(self._clave_ruta(ruta))
+            borrar_convertida(ruta)
         self.fotos.clear()
         self.lista.delete(0, "end")
         self._mostrar_vista()
@@ -2555,6 +2581,7 @@ class App:
                 del self.fotos[indice]
             lineas.append(f"{fecha}\t{codigo}\t{ruta}\n")
             self._guardar_huella(ruta)
+            borrar_convertida(ruta)
         if not lineas:
             return
         self._guardar_huellas()
