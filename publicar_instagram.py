@@ -221,6 +221,11 @@ ACENTO = "#ff2e88"
 PREFIJO_FALLO = "(failed) "
 COLOR_FALLO = "#ff8a80"
 AUMID = "Snaply.Desktop"
+
+VERSION = "1.0"
+URL_WEB = "https://github.com/Yok333/snaply"
+URL_RELEASES = URL_WEB + "/releases"
+URL_ULTIMA_VERSION = "https://api.github.com/repos/Yok333/snaply/releases/latest"
 ICONO = "icono.ico"
 LOGO = "logo.png"
 ACENTO_CLARO = "#ff67a8"
@@ -699,6 +704,7 @@ class App:
         self._id_carpeta = raiz.after(2000, self._revisar_carpeta)
         if SESSION_FILE.exists():
             raiz.after(900, self.conectar)
+        raiz.after(2500, self._revisar_version)
 
     # ------------------------------------------------------------------ vista
     def _crear_estilos(self):
@@ -906,6 +912,11 @@ class App:
             )
         tk.Label(cabecera, text="Publish to Instagram", bg=FONDO, fg=TEXTO,
                  font=(FUENTE, 17, "bold")).pack(side="left")
+        self.etiqueta_version = tk.Label(
+            cabecera, text=f"v{VERSION}", bg=FONDO, fg=TEXTO_SUAVE,
+            font=(FUENTE, 9),
+        )
+        self.etiqueta_version.pack(side="left", padx=(10, 0))
         self.etiqueta_cuenta = tk.Label(
             cabecera, text="Not connected", bg="#141b3a", fg=CIAN,
             padx=12, pady=4, font=(FUENTE, 9),
@@ -3503,6 +3514,37 @@ class App:
             pass
         self._id_cola = self.raiz.after(150, self._revisar_cola)
 
+    @staticmethod
+    def _version_numero(texto):
+        """Convierte "1.2.3" en (1, 2, 3), para comparar versiones."""
+        numeros = []
+        for trozo in re.split(r"[.\-+]", str(texto or "").strip().lstrip("vV"))[:3]:
+            cifra = re.match(r"\d+", trozo)
+            numeros.append(int(cifra.group()) if cifra else 0)
+        while len(numeros) < 3:
+            numeros.append(0)
+        return tuple(numeros)
+
+    def _revisar_version(self):
+        """Mira en GitHub si hay una versión nueva. Sin red, no hace nada."""
+        def consultar():
+            try:
+                respuesta = requests.get(URL_ULTIMA_VERSION, timeout=8)
+                if respuesta.status_code != 200:
+                    return
+                datos = respuesta.json()
+            except (requests.exceptions.RequestException, ValueError):
+                return
+            nombre = str(datos.get("tag_name") or "").strip()
+            if not nombre:
+                return
+            if self._version_numero(nombre) <= self._version_numero(VERSION):
+                return
+            self.cola.put(("version", (nombre.lstrip("vV"),
+                                       datos.get("html_url") or URL_RELEASES)))
+
+        threading.Thread(target=consultar, daemon=True).start()
+
     def _atender(self, tipo, dato):
         if tipo == "log":
             self.escribir(dato)
@@ -3516,6 +3558,15 @@ class App:
             self.estado(dato, "#555")
         elif tipo == "estado":
             self.estado(dato, "#555")
+        elif tipo == "version":
+            nombre, enlace = dato
+            self.escribir(f"Snaply {nombre} is available: {enlace}")
+            try:
+                self.etiqueta_version.configure(
+                    text=f"v{VERSION}  \u2192  {nombre}", fg=ACENTO
+                )
+            except (tk.TclError, AttributeError):
+                pass
         elif tipo == "publicada":
             ruta, codigo = dato
             self._marcar_publicadas([ruta], codigo)

@@ -1,0 +1,133 @@
+name: Build and release
+
+# Se lanza al subir una etiqueta como v1.0, o a mano desde la pestaña Actions.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Si no existe este secreto, el paso de firmar no se ejecuta.
+  PFX: ${{ secrets.SIGN_CERT_PFX_BASE64 }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Libraries
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: The version of the code must be the tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          VERSION=$(python -c "import re;print(re.search(r'^VERSION = \"([^\"]+)\"', open('publicar_instagram.py', encoding='utf-8').read(), re.M).group(1))")
+          ETIQUETA="${GITHUB_REF_NAME#v}"
+          echo "codigo=$VERSION etiqueta=$ETIQUETA"
+          if [ "$VERSION" != "$ETIQUETA" ]; then
+            echo "La version del codigo ($VERSION) no es la de la etiqueta ($ETIQUETA)."
+            echo "Cambia VERSION en publicar_instagram.py, o sube otra etiqueta."
+            exit 1
+          fi
+
+      - name: Build Snaply.exe
+        run: >
+          python -m PyInstaller --noconfirm --clean --onefile --windowed
+          --name "Snaply" --icon icono.ico
+          --add-data "icono.ico;." --add-data "logo.png;."
+          --collect-all tkinterdnd2 publicar_instagram.py
+
+      - name: Build the installer
+        shell: bash
+        run: |
+          cp dist/Snaply.exe Snaply.exe
+          python -m PyInstaller --noconfirm --clean --onefile --windowed \
+            --name "Snaply Setup" --icon icono.ico \
+            --add-data "Snaply.exe;." --add-data "icono.ico;." \
+            --add-data "logo.png;." --add-data "README.txt;." instalador.py
+          mkdir -p salida
+          cp dist/Snaply.exe salida/Snaply.exe
+          cp "dist/Snaply Setup.exe" salida/Snaply-Setup.exe
+
+      # Opcional: firma los dos programas. Hace falta un certificado, ver SIGNING.md.
+      - name: Sign the programs (only with a certificate)
+        if: env.PFX != ''
+        shell: pwsh
+        env:
+          CONTRASENA: ${{ secrets.SIGN_CERT_PASSWORD }}
+        run: |
+          $archivo = Join-Path $env:RUNNER_TEMP "certificado.pfx"
+          [IO.File]::WriteAllBytes($archivo, [Convert]::FromBase64String($env:PFX))
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $signtool = Get-ChildItem $kits -Recurse -Filter signtool.exe |
+            Where-Object { $_.FullName -like "*x64*" } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          foreach ($exe in @("salida\Snaply.exe", "salida\Snaply-Setup.exe")) {
+            & $signtool.FullName sign /f $archivo /p $env:CONTRASENA /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe
+          }
+
+      - name: The SHA256 of the two programs
+        shell: bash
+        run: |
+          cd salida
+          sha256sum Snaply.exe Snaply-Setup.exe | tee ../SUMAS.txt
+          cat ../SUMAS.txt
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo '![The Snaply window](https://raw.githubusercontent.com/Yok333/snaply/main/screenshot.png)'
+            echo
+            echo "Snaply ${GITHUB_REF_NAME#v} for Windows."
+            echo
+            echo '**Install:** download Snaply-Setup.exe and run it. It puts the app in your own folder, with no administrator, and makes a shortcut. Snaply.exe runs the app without installing it.'
+            echo
+            echo '**Windows may say "Windows protected your PC"** the first time, because the program has no digital signature. Press **More info**, then **Run anyway**.'
+            echo
+            echo '**You need** Windows 10 or 11 and your own Instagram account. Snaply logs in as you, so Instagram can ask you to confirm the login the first time.'
+            echo
+            echo '## Check that the file arrived complete (SHA256)'
+            echo
+            echo '| File | SHA256 |'
+            echo '| --- | --- |'
+            while read -r SUMA ARCHIVO; do
+              echo "| $ARCHIVO | \`$SUMA\` |"
+            done < SUMAS.txt
+            echo
+            echo 'In Windows, open the folder where you saved the file and run:'
+            echo
+            echo '```'
+            echo 'certutil -hashfile Snaply-Setup.exe SHA256'
+            echo '```'
+            echo
+            echo 'The number must be the same as the table. If it is not, the file arrived broken or someone changed it: download it again.'
+            echo
+            echo 'All the notes are in the README: https://github.com/Yok333/snaply'
+          } > notas.md
+          gh release create "$GITHUB_REF_NAME" salida/Snaply-Setup.exe salida/Snaply.exe \
+            --title "Snaply ${GITHUB_REF_NAME#v}" --notes-file notas.md
+
+      - name: Keep the programs
+        uses: actions/upload-artifact@v4
+        with:
+          name: snaply-windows
+          path: salida/*.exe
