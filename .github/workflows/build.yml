@@ -122,6 +122,8 @@ jobs:
             echo
             echo 'The number must be the same as the table. If it is not, the file arrived broken or someone changed it: download it again.'
             echo
+            echo "**What is new in this version:** [CHANGELOG.md](https://github.com/Yok333/snaply/blob/main/CHANGELOG.md)."
+            echo
             echo 'All the notes are in the README: https://github.com/Yok333/snaply'
           } > notas.md
           gh release create "$GITHUB_REF_NAME" salida/Snaply-Setup.exe salida/Snaply.exe \

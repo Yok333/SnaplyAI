@@ -3,6 +3,12 @@
 What changed in each version of Snaply. The app shows its version at the top
 of the window.
 
+## 1.1 — 2026-12-11
+
+- Photos in HEIC and HEIF, as an iPhone saves them. The app used to reject
+them. Now it turns them into JPG when you add them, the right way up, with
+the full size and no visible loss.
+
 ## 1.0 — 2026-12-11
 
 First public version.

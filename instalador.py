@@ -17,7 +17,7 @@ import winreg
 from pathlib import Path
 
 APP = "Snaply"
-VERSION = "1.0"
+VERSION = "1.1"
 EXE_APP = "Snaply.exe"
 EXE_QUITAR = "Uninstall Snaply.exe"
 ARCHIVOS = ("Snaply.exe", "icono.ico", "logo.png", "README.txt")
