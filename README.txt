@@ -245,6 +245,24 @@ To change the list, press "Edit hashtags":
   30.
 
 
+Camera info (block 3)
+---------------------
+"Add camera info" writes the camera and the settings of the photo at the
+end of the text, for example:
+
+    Sony ILCE-7M4 · FE 35mm F1.8 · 35mm · f/1.8 · 1/250s · ISO 400
+
+- Check the box and the app adds the line of the photo you chose.
+- Choose another photo and the line changes to that photo.
+- Uncheck the box and the app takes the line out.
+- With "One photo per post", each post gets the data of its own photo.
+- The photo must keep its data (EXIF). A copy without it has no camera
+  info, and the app says so in "Activity". Photos from an iPhone keep
+  their data, because the app copies it to the JPG it makes.
+- The line goes before the hashtags. If the text is full, the app says
+  that there is no room.
+
+
 AI captions inside the app (block 3)
 ------------------------------------
 "AI caption options", at the top right of block 3, writes the text with the
@@ -270,6 +288,9 @@ To write the text of many photos at once, use the option in block 3:
 4. Use "One photo per post" in the publish block. Each post takes the text
    of its photo. "Text for each photo", at the top right, shows these texts
    and lets you change them.
+
+With the option on, the box of block 3 shows the text of the photo you
+choose in the list. What you write there is the text of that photo.
 
 The local AI writes one photo in a few seconds. The option uses the
 engine, the language and the tone of the controls in block 3.
@@ -527,7 +548,7 @@ SnaplyAI.exe              The program, to use it without installing.
 README.txt              These instructions.
 LICENSE                 The MIT license of the project.
 logo.png                The logo of the app, with the name SnaplyAI.
-logo_marca.png          The camera and the speech bubble, at the top left.
+logo_marca.png          The camera and the paper plane, at the top left.
 icono.ico               The icon of the app, in Windows.
 datos/                  Saved user, session, posted photos, hashtags, texts
                         and the activity log. Created when you use it.

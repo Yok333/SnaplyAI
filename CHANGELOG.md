@@ -26,6 +26,12 @@ of the window.
 - New option inside the post text block: "AI text for each photo", with
   "Write all with AI". It writes one text for each photo in the list, one
   after another, shows the progress and stops when you press "Stop AI text".
+- With that option on, the post text box shows the text of the photo you
+  choose in the list, and what you write goes to that photo.
+- New option "Add camera info", in the post text block: it writes the
+  camera, the lens and the settings of the photo at the end of the text,
+  and it follows the photo you choose. Each post gets the data of its own
+  photo. Photos in HEIC keep their data in the JPG that the app makes.
 - New button "AI caption", at the top right of the post text. It writes the
   captions and the hashtags of the photo you choose, and one press puts them in
   the text box.
@@ -37,8 +43,8 @@ of the window.
 - The captions and the key stay in "datos/ia", so the "Backup" takes them. The
   local model stays in your Windows profile and SnaplyAI reuses the one that
   CaptionAI downloaded before.
-- The app is called SnaplyAI, with the new logo of a camera and a speech
-  bubble, and the icon in the taskbar follows the same art.
+- The app is called SnaplyAI, with the new logo of a camera and a paper
+  plane, and the icon in the taskbar follows the same art.
 - The small windows show the icon of the app in the title bar.
 - When Instagram does not answer, the app says "No connection to Instagram"
   instead of the technical error of the library.

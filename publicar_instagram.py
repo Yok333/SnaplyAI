@@ -33,7 +33,7 @@ except Exception:  # noqa: BLE001 - si falta el paquete, la app funciona igual
     TkinterDnD = None
 
 from PIL import (
-    Image, ImageCms, ImageDraw, ImageFont, ImageOps, ImageTk,
+    ExifTags, Image, ImageCms, ImageDraw, ImageFont, ImageOps, ImageTk,
     UnidentifiedImageError,
 )
 
@@ -484,10 +484,18 @@ def convertir_heic(ruta):
             if (destino.exists()
                     and destino.stat().st_mtime >= origen.stat().st_mtime):
                 return destino
+            extras = {}
             if perfil:
-                imagen.save(destino, "JPEG", quality=92, icc_profile=perfil)
-            else:
-                imagen.save(destino, "JPEG", quality=92)
+                extras["icc_profile"] = perfil
+            try:
+                datos = abierta.getexif()
+                # Los píxeles ya están derechos: la marca de giro sobra.
+                datos.pop(0x0112, None)
+                if datos:
+                    extras["exif"] = datos.tobytes()
+            except Exception:  # noqa: BLE001 - sin EXIF el JPG sirve igual
+                pass
+            imagen.save(destino, "JPEG", quality=92, **extras)
             return destino
     except (OSError, ValueError, UnidentifiedImageError):
         return None
@@ -496,6 +504,72 @@ def convertir_heic(ruta):
 def carpeta_convertidas():
     """Carpeta donde la app guarda los JPG que crea para las fotos HEIC."""
     return DATA_DIR / "convertidas"
+
+_TAGS_EXIF = {nombre: numero for numero, nombre in ExifTags.TAGS.items()}
+
+
+def _valor_exif(exif, nombre):
+    numero = _TAGS_EXIF.get(nombre)
+    return exif.get(numero) if numero is not None else None
+
+
+def _numero_exif(valor):
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+def _nombre_camara(make, model):
+    make, model = str(make or "").strip(), str(model or "").strip()
+    if not model:
+        return make
+    if make and model.lower().startswith(make.split()[0].lower()):
+        return model
+    return f"{make} {model}".strip()
+
+
+def _obturador_exif(valor):
+    segundos = _numero_exif(valor)
+    if not segundos or segundos <= 0:
+        return ""
+    if segundos >= 1:
+        return f"{segundos:g}s"
+    return f"1/{round(1 / segundos)}s"
+
+
+def datos_camara(ruta):
+    """La cámara y sus ajustes en una línea, o "" si la foto no los tiene."""
+    try:
+        with Image.open(ruta) as imagen:
+            exif = imagen.getexif()
+    except Exception:  # noqa: BLE001 - una foto sin EXIF no rompe el texto
+        return ""
+    partes = []
+    camara = _nombre_camara(
+        _valor_exif(exif, "Make"), _valor_exif(exif, "Model")
+    )
+    if camara:
+        partes.append(camara)
+    lente = str(_valor_exif(exif, "LensModel") or "").strip()
+    if lente and lente != camara:
+        partes.append(lente)
+    focal = _numero_exif(_valor_exif(exif, "FocalLength"))
+    if focal:
+        partes.append(f"{focal:g}mm")
+    apertura = _numero_exif(_valor_exif(exif, "FNumber"))
+    if apertura:
+        partes.append(f"f/{apertura:g}")
+    obturador = _obturador_exif(_valor_exif(exif, "ExposureTime"))
+    if obturador:
+        partes.append(obturador)
+    iso = _numero_exif(
+        _valor_exif(exif, "ISOSpeedRatings")
+        or _valor_exif(exif, "PhotographicSensitivity")
+    )
+    if iso:
+        partes.append(f"ISO {int(iso)}")
+    return " · ".join(partes)
 
 
 def es_convertida(ruta):
@@ -688,7 +762,7 @@ def imagen_logo(alto):
 
 
 def imagen_marca(alto):
-    """El dibujo del logo (cámara y globo), sin la palabra, al alto pedido."""
+    """El dibujo del logo (cámara y avión), sin la palabra, al alto pedido."""
     try:
         with Image.open(ruta_recurso(LOGO_MARCA)) as original:
             marca = original.convert("RGBA")
@@ -724,6 +798,9 @@ class App:
         self.huellas = set()
         self._cache_huellas = {}
         self.textos_fotos = {}
+        self.texto_comun = ""
+        self._foto_texto = ""
+        self._cargando_texto = False
         self.fallidas = set()
         self.ultimo_post = None
         self.posts_dia = 0
@@ -756,6 +833,8 @@ class App:
         self.var_etiquetas_ia = tk.StringVar(value="12")
         self.transformaciones = {}
         self.var_hashtags = tk.BooleanVar(value=False)
+        self.var_camara = tk.BooleanVar(value=False)
+        self.camara_puesta = ""
         self.var_texto_ia = tk.BooleanVar(value=False)
         self._ia_lote_hilo = None
         self._ia_lote_parar = threading.Event()
@@ -1161,6 +1240,11 @@ class App:
         ttk.Button(
             fila_ia, text="Edit hashtags", command=self.editar_hashtags
         ).pack(side="left", padx=(10, 0))
+        self.casilla_camara = self._casilla(
+            fila_ia, "Add camera info", self.var_camara
+        )
+        self.casilla_camara.configure(command=self.poner_camara)
+        self.casilla_camara.pack(side="left", padx=(12, 0))
         fila_ajustes_ia = tk.Frame(texto, bg=TARJETA)
         fila_ajustes_ia.pack(fill="x", pady=(7, 0))
         tk.Label(fila_ajustes_ia, text="AI", bg=TARJETA, fg=CIAN,
@@ -1542,6 +1626,7 @@ class App:
         if letra in FUENTES_DISPONIBLES:
             self.var_letra.set(letra)
         self.var_hashtags.set(bool(ajustes.get("hashtags", False)))
+        self.var_camara.set(bool(ajustes.get("camara", False)))
         self.var_texto_ia.set(bool(ajustes.get("texto_ia", False)))
         try:
             tope = int(ajustes.get("max_posts_dia", MAX_POSTS_DIA))
@@ -1684,6 +1769,7 @@ class App:
             "reintentar": self.var_reintentar.get(),
             "vigilar": self.var_vigilar.get(),
             "hashtags": self.var_hashtags.get(),
+            "camara": self.var_camara.get(),
             "texto_ia": self.var_texto_ia.get(),
             "max_posts_dia": self._tope_caja(),
             "hashtags_lista": list(self.hashtags),
@@ -1706,7 +1792,7 @@ class App:
     def _guardar_borrador(self):
         """Guarda el texto y las fotos para seguir la próxima vez."""
         borrador = {
-            "texto": self._texto(),
+            "texto": self._texto_del_post(),
             "fotos": list(self.fotos),
             "textos_fotos": dict(self.textos_fotos),
             "transformaciones": {
@@ -1749,6 +1835,9 @@ class App:
         texto = str(borrador.get("texto", "")).strip()
         if texto:
             self._poner_texto(texto)
+        if self.var_texto_ia.get() and self.fotos:
+            self._foto_texto = ""
+            self._mostrar_texto_foto(self.fotos[0])
         if fotos or texto:
             self.escribir(
                 f"Draft from last time: {len(fotos)} photo(s) and the text."
@@ -1842,9 +1931,57 @@ class App:
             self.etiqueta_contador.configure(fg=ERROR)
         else:
             self.etiqueta_contador.configure(fg=TEXTO_SUAVE)
+        self._guardar_texto_caja()
 
     def _texto(self):
         return self.texto.get("1.0", "end-1c").strip()
+
+    def _texto_del_post(self):
+        """El texto de las fotos que no tienen uno propio."""
+        if (self.var_texto_ia.get() and self.texto_comun
+                and self._foto_texto in self.fotos):
+            return self.texto_comun
+        return self._texto()
+
+    def _guardar_texto_de_foto(self):
+        """Guarda en la foto elegida lo que se escribió en la caja."""
+        if not self._foto_texto or self._cargando_texto:
+            return
+        if not self.texto.edit_modified():
+            return
+        texto = self._texto()
+        if texto:
+            self.textos_fotos[self._foto_texto] = texto
+        else:
+            self.textos_fotos.pop(self._foto_texto, None)
+
+    def _guardar_texto_caja(self):
+        """Lleva la caja a su dueño: la foto elegida o el texto común."""
+        if self._cargando_texto:
+            return
+        if self._foto_texto not in self.fotos:
+            self._foto_texto = ""
+        if self.var_texto_ia.get() and self._foto_texto:
+            self._guardar_texto_de_foto()
+            return
+        self.texto_comun = self._texto()
+
+    def _mostrar_texto_foto(self, ruta, forzar=False):
+        """Pone en la caja el texto de la foto elegida, si la opción está puesta."""
+        if not self.var_texto_ia.get():
+            self._foto_texto = ""
+            return
+        if self._foto_texto == ruta and not forzar:
+            return
+        if self._foto_texto != ruta:
+            self._guardar_texto_caja()
+        self._cargando_texto = True
+        try:
+            self._foto_texto = ruta
+            self._poner_texto(self.textos_fotos.get(ruta) or self.texto_comun)
+            self.texto.edit_modified(False)
+        finally:
+            self._cargando_texto = False
 
     # -------------------------------------------------------------- hashtags
     def _lista_hashtags(self):
@@ -2081,6 +2218,49 @@ class App:
         self._poner_texto(texto)
         self.escribir("Photo hashtags removed from the text.")
 
+    def poner_camara(self):
+        """Pone o quita los datos de la cámara en el texto."""
+        if self.var_camara.get():
+            self._agregar_camara()
+        else:
+            self._quitar_camara()
+
+    def _agregar_camara(self, ruta=None):
+        """Agrega la línea de la cámara de la foto elegida, una sola vez."""
+        ruta = ruta or self.foto_caption()
+        if not ruta:
+            self.escribir("Add a photo first.")
+            self.camara_puesta = ""
+            return
+        datos = datos_camara(ruta)
+        if not datos:
+            self._quitar_camara(sin_aviso=True)
+            self.escribir(f"No camera data in {Path(ruta).name}.")
+            return
+        if datos == self.camara_puesta:
+            return
+        self._quitar_camara(sin_aviso=True)
+        base = self._texto()
+        nuevo = f"{base}\n\n{datos}".strip() if base else datos
+        if len(nuevo) > MAX_TEXTO:
+            self.escribir("The text has no room for the camera info.")
+            return
+        self.camara_puesta = datos
+        self._poner_texto(nuevo)
+        self.escribir(f"Camera info added: {datos}")
+
+    def _quitar_camara(self, sin_aviso=False):
+        """Saca del texto la línea que puso la app."""
+        if not self.camara_puesta:
+            return
+        texto = self._texto().replace("\n\n" + self.camara_puesta, "")
+        texto = texto.replace(self.camara_puesta, "")
+        texto = re.sub(r"\n{3,}", "\n\n", texto).strip()
+        self.camara_puesta = ""
+        self._poner_texto(texto)
+        if not sin_aviso:
+            self.escribir("Camera info removed from the text.")
+
     # --------------------------------------------------------------- SnaplyAI
     def foto_caption(self):
         """La foto elegida en la lista, o la primera, o ""."""
@@ -2135,14 +2315,26 @@ class App:
         return motor, ajustes
 
     def _cambiar_texto_ia(self):
-        """Dice lo que hace la opción del texto con IA."""
+        """Dice qué hace la opción y pone el texto de la foto en la caja."""
         if self.var_texto_ia.get():
             self.escribir(
                 "AI text for each photo: on. Each photo gets its own text, "
                 "for «One photo per post»."
             )
             self.estado("AI text for each photo is on.", CIAN)
+            ruta = self.foto_caption()
+            self._foto_texto = ""
+            if ruta:
+                self._mostrar_texto_foto(ruta)
         else:
+            self._guardar_texto_de_foto()
+            self._foto_texto = ""
+            self._cargando_texto = True
+            try:
+                self._poner_texto(self.texto_comun)
+                self.texto.edit_modified(False)
+            finally:
+                self._cargando_texto = False
             self.escribir(
                 "AI text for each photo: off. The app uses the text of the "
                 "main box."
@@ -2815,6 +3007,9 @@ class App:
             self._foto_vista = None
             return
         ruta = self.fotos[indice]
+        self._mostrar_texto_foto(ruta)
+        if self.var_camara.get():
+            self._agregar_camara(ruta)
         giro_y_espejo = self._transformacion(ruta)
         try:
             with Image.open(ruta) as original:
@@ -3057,6 +3252,8 @@ class App:
                     nuevos[ruta] = texto
             self.textos_fotos = nuevos
             self.escribir(f"Own text for {len(nuevos)} photo(s).")
+            if self.var_texto_ia.get() and self._foto_texto in self.fotos:
+                self._mostrar_texto_foto(self._foto_texto, forzar=True)
             self._ventana_textos_fotos = None
             ventana.destroy()
 
@@ -3151,7 +3348,10 @@ class App:
             return
         if self.var_hashtags.get():
             self._agregar_hashtags()
-        texto = self._texto()
+        if self.var_camara.get():
+            self._agregar_camara()
+        self._guardar_texto_caja()
+        texto = self._texto_del_post()
         if len(texto) > MAX_TEXTO:
             messagebox.showinfo(
                 "Text too long",
@@ -3461,6 +3661,10 @@ class App:
             nombre = Path(ruta).name
             propia = self.textos_fotos.get(ruta)
             texto_foto = propia if propia is not None else texto
+            if self.var_camara.get():
+                datos = datos_camara(ruta)
+                if datos and datos not in (texto_foto or ""):
+                    texto_foto = f"{texto_foto}\n\n{datos}".strip()[:MAX_TEXTO]
             promedio = segundos_post / (numero - 1) if numero > 1 else 0.0
             self._aviso_avance(
                 f"Photo {numero} of {total}: {nombre}",
@@ -3883,7 +4087,15 @@ class App:
                 aviso += f" {fallidas} failed."
             self.escribir(f"SnaplyAI: {aviso}")
             self.estado(aviso, "#2a7" if hechos else "#a33")
-            if hechos and self.var_destino.get() != "separadas" and not self._texto():
+            if hechos and self.var_texto_ia.get():
+                ruta = self.foto_caption()
+                if ruta:
+                    self._mostrar_texto_foto(ruta, forzar=True)
+                    self.escribir(
+                        f"The post text shows the text of {Path(ruta).name}."
+                    )
+            elif (hechos and self.var_destino.get() != "separadas"
+                  and not self._texto()):
                 self._poner_texto(primera)
                 self.escribir(
                     "The first caption is in the main box, for the carousel."

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 STRINGS: dict[str, dict[str, str]] = {
     "es": {
-        "app_name": "CaptionAI",
         "tagline": "Textos que parecen escritos por un fotógrafo.",
         "dashboard": "Panel",
         "analyze": "Analizar",
@@ -120,7 +119,6 @@ STRINGS: dict[str, dict[str, str]] = {
         "save_settings": "Guardar ajustes",
         "settings_saved": "Ajustes guardados.",
         "about": "Acerca de",
-        "about_text": "CaptionAI analiza la luz, el color y el encuadre. Sin clave usa el AI local si está instalado; si no, el modo demo.",
         "tone_professional": "Profesional",
         "tone_artistic": "Artístico",
         "tone_emotional": "Emocional",
@@ -174,7 +172,6 @@ STRINGS: dict[str, dict[str, str]] = {
         "local_no_captions": "El AI local no devolvió textos.",
     },
     "sv": {
-        "app_name": "CaptionAI",
         "tagline": "Texter som låter skrivna av en fotograf.",
         "dashboard": "Panel",
         "analyze": "Analysera",
@@ -290,7 +287,6 @@ STRINGS: dict[str, dict[str, str]] = {
         "save_settings": "Spara inställningar",
         "settings_saved": "Inställningarna sparade.",
         "about": "Om",
-        "about_text": "CaptionAI läser ljus, färg och utsnitt. Utan nyckel använder den lokal AI om den är installerad, annars demoläge.",
         "tone_professional": "Professionell",
         "tone_artistic": "Konstnärlig",
         "tone_emotional": "Känslosam",
@@ -344,7 +340,6 @@ STRINGS: dict[str, dict[str, str]] = {
         "local_no_captions": "Den lokala modellen returnerade inga texter.",
     },
     "en": {
-        "app_name": "CaptionAI",
         "tagline": "Captions that sound written by a photographer.",
         "dashboard": "Dashboard",
         "analyze": "Analyze",
@@ -460,7 +455,6 @@ STRINGS: dict[str, dict[str, str]] = {
         "save_settings": "Save settings",
         "settings_saved": "Settings saved.",
         "about": "About",
-        "about_text": "CaptionAI reads light, colour and framing. Without a key it uses the local AI when installed; otherwise, demo mode.",
         "tone_professional": "Professional",
         "tone_artistic": "Artistic",
         "tone_emotional": "Emotional",
