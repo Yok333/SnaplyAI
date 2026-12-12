@@ -7,6 +7,7 @@ huellas.txt
 
 # Programas ya compilados y pesados. Para eso están las Releases de GitHub.
 *.exe
+!assets/local_ai/llama-server.exe
 *.spec
 build/
 dist/
