@@ -28,6 +28,8 @@ of the window.
   after another, shows the progress and stops when you press "Stop AI text".
 - With that option on, the post text box shows the text of the photo you
   choose in the list, and what you write goes to that photo.
+- With that option on, the app writes the text and the hashtags of each
+  new photo by itself, in the background, when you add it.
 - New option "Add camera info", in the post text block: it writes the
   camera, the lens and the settings of the photo at the end of the text,
   and it follows the photo you choose. Each post gets the data of its own

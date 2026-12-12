@@ -838,6 +838,9 @@ class App:
         self.var_texto_ia = tk.BooleanVar(value=False)
         self._ia_lote_hilo = None
         self._ia_lote_parar = threading.Event()
+        self._auto_ia_cola = queue.Queue()
+        self._auto_ia_pendientes = set()
+        self._auto_ia_hilo = None
         self.hashtags_puestos = []
         self.var_tope = tk.StringVar(value=str(MAX_POSTS_DIA))
         self.hashtags = list(HASHTAGS_FOTOGRAFIA)
@@ -1077,16 +1080,17 @@ class App:
         cabecera = tk.Frame(marco, bg=FONDO)
         cabecera.pack(fill="x")
         self._logo = None
-        alto_logo = imagen_marca(54)
+        alto_logo = imagen_logo(64)
         if alto_logo is not None:
             self._logo = ImageTk.PhotoImage(alto_logo)
             tk.Label(cabecera, image=self._logo, bg=FONDO).pack(
-                side="left", padx=(0, 12)
+                side="left", padx=(0, 14)
             )
-        tk.Label(cabecera, text="SnaplyAI", bg=FONDO, fg=TEXTO,
-                 font=(FUENTE, 17, "bold")).pack(side="left")
+        else:
+            tk.Label(cabecera, text="SnaplyAI", bg=FONDO, fg=TEXTO,
+                     font=(FUENTE, 17, "bold")).pack(side="left")
         tk.Label(cabecera, text="Publish to Instagram", bg=FONDO, fg=TEXTO_SUAVE,
-                 font=(FUENTE, 9)).pack(side="left", padx=(12, 0))
+                 font=(FUENTE, 9)).pack(side="left")
         self.etiqueta_version = tk.Label(
             cabecera, text=f"v{VERSION}", bg=FONDO, fg=TEXTO_SUAVE,
             font=(FUENTE, 9),
@@ -1865,6 +1869,7 @@ class App:
             self.detener.set()
         self._guardar_ajustes()
         self._guardar_borrador()
+        self._auto_ia_cola.put(None)
         for identificador in (getattr(self, "_id_cola", None),
                               getattr(self, "_id_carpeta", None)):
             if identificador:
@@ -2326,6 +2331,7 @@ class App:
             self._foto_texto = ""
             if ruta:
                 self._mostrar_texto_foto(ruta)
+            self._auto_texto_pendiente()
         else:
             self._guardar_texto_de_foto()
             self._foto_texto = ""
@@ -2407,6 +2413,80 @@ class App:
 
         self._ia_lote_hilo = threading.Thread(target=trabajo, daemon=True)
         self._ia_lote_hilo.start()
+
+    def _auto_texto_pendiente(self):
+        """Pide el texto con IA de las fotos que todavía no tienen uno."""
+        if not self.var_texto_ia.get() or not self.fotos:
+            return
+        if self._ia_lote_hilo is not None and self._ia_lote_hilo.is_alive():
+            return
+        pendientes = [
+            ruta for ruta in self.fotos
+            if ruta not in self.textos_fotos
+            and ruta not in self._auto_ia_pendientes
+        ]
+        if not pendientes or motor_caption() is None:
+            return
+        for ruta in pendientes:
+            self._auto_ia_pendientes.add(ruta)
+            self._auto_ia_cola.put(ruta)
+        self._auto_texto_hilo_inicio()
+        self.escribir(
+            f"SnaplyAI: writing the text of {len(pendientes)} photo(s) "
+            "in the background."
+        )
+        self.estado(f"AI text for {len(pendientes)} photo(s)...", "#555")
+
+    def _auto_texto_hilo_inicio(self):
+        """Arranca el hilo que escribe el texto de las fotos nuevas."""
+        if self._auto_ia_hilo is not None and self._auto_ia_hilo.is_alive():
+            return
+        self._auto_ia_hilo = threading.Thread(
+            target=self._auto_texto_trabajo, daemon=True
+        )
+        self._auto_ia_hilo.start()
+
+    def _auto_texto_trabajo(self):
+        """Escribe el texto de cada foto nueva, una detrás de otra."""
+        motor = motor_caption()
+        if motor is None:
+            return
+        try:
+            servicio = motor["servicio"].CaptionService(
+                motor["cargar"](), motor["HistoryStore"]()
+            )
+        except Exception:  # noqa: BLE001 - sin motor no hay texto automático
+            return
+        while True:
+            ruta = self._auto_ia_cola.get()
+            if ruta is None:
+                return
+            self._auto_ia_pendientes.discard(ruta)
+            if ruta not in self.fotos:
+                continue
+            self.cola.put(("avance", f"AI text: {Path(ruta).name}"))
+            try:
+                servicio.update_settings(motor["cargar"]())
+                generado = servicio.generate(ruta, save=True)
+                texto = (
+                    generado.captions[0].strip() if generado.captions else ""
+                )
+                etiquetas = generado.hashtag_line.strip()
+                if texto and etiquetas:
+                    texto = f"{texto}\n\n{etiquetas}"
+                texto = texto[:MAX_TEXTO]
+            except Exception as error:  # noqa: BLE001 - se apunta y sigue
+                texto = ""
+                self.cola.put(("log", f"SnaplyAI: {Path(ruta).name}: {error}"))
+            if texto:
+                self.textos_fotos[ruta] = texto
+                self.cola.put(("auto_texto", ruta))
+            else:
+                self.cola.put(
+                    ("log", f"SnaplyAI: no text for {Path(ruta).name}.")
+                )
+            if self._auto_ia_cola.empty():
+                self.cola.put(("auto_fin", ""))
 
     # ---------------------------------------------------------------- ideas IA
     def _poner_ocupado(self, ocupado, mensaje=""):
@@ -2598,6 +2678,7 @@ class App:
             if fijar_carpeta:
                 self._fijar_carpeta(str(Path(primera).parent))
             self.estado(f"{len(self.fotos)} photo(s) ready.", "#333")
+            self._auto_texto_pendiente()
         if self.rechazadas == 1:
             self.escribir(
                 f"Not added {Path(rechazo).name}: the HEIC photo could not be "
@@ -4100,6 +4181,14 @@ class App:
                 self.escribir(
                     "The first caption is in the main box, for the carousel."
                 )
+        elif tipo == "auto_texto":
+            if self.var_texto_ia.get() and self._foto_texto == dato:
+                if not self.texto.edit_modified():
+                    self._mostrar_texto_foto(dato, forzar=True)
+        elif tipo == "auto_fin":
+            self.escribir(
+                "SnaplyAI: the AI text of the new photos is ready."
+            )
         elif tipo == "version":
             nombre, enlace = dato
             self.escribir(f"SnaplyAI {nombre} is available: {enlace}")

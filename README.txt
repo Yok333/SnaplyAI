@@ -292,6 +292,10 @@ To write the text of many photos at once, use the option in block 3:
 With the option on, the box of block 3 shows the text of the photo you
 choose in the list. What you write there is the text of that photo.
 
+With the option on, the app also writes the text and the hashtags of each
+new photo by itself, in the background, when you add it. It takes a few
+seconds for each photo. A photo that already has a text keeps it.
+
 The local AI writes one photo in a few seconds. The option uses the
 engine, the language and the tone of the controls in block 3.
 
