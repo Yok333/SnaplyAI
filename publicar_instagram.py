@@ -557,8 +557,37 @@ def _fecha_exif(valor):
     return ""
 
 
-def datos_camara(ruta):
-    """La cámara, sus ajustes y la fecha en una línea, o ""."""
+def _coordenadas_gps(exif):
+    """Las coordenadas de la foto como «4.7110, -74.0721», o ""."""
+    try:
+        gps = exif.get_ifd(0x8825)
+    except Exception:  # noqa: BLE001 - sin GPS la línea sigue igual
+        return ""
+    if not gps:
+        return ""
+
+    def grados(valor):
+        try:
+            partes = [float(x) for x in valor]
+        except (TypeError, ValueError):
+            return None
+        if len(partes) != 3:
+            return None
+        return partes[0] + partes[1] / 60 + partes[2] / 3600
+
+    latitud = grados(gps.get(2))
+    longitud = grados(gps.get(4))
+    if latitud is None or longitud is None:
+        return ""
+    if str(gps.get(1, "N")).upper().startswith("S"):
+        latitud = -latitud
+    if str(gps.get(3, "E")).upper().startswith("W"):
+        longitud = -longitud
+    return f"{latitud:.4f}, {longitud:.4f}"
+
+
+def datos_camara(ruta, gps=False):
+    """La cámara, sus ajustes, la fecha y el GPS en una línea, o ""."""
     try:
         with Image.open(ruta) as imagen:
             exif = imagen.getexif()
@@ -593,6 +622,10 @@ def datos_camara(ruta):
     )
     if fecha:
         partes.append(fecha)
+    if gps:
+        coordenadas = _coordenadas_gps(exif)
+        if coordenadas:
+            partes.append(coordenadas)
     return " · ".join(partes)
 
 
@@ -858,6 +891,7 @@ class App:
         self.transformaciones = {}
         self.var_hashtags = tk.BooleanVar(value=False)
         self.var_camara = tk.BooleanVar(value=False)
+        self.var_gps = tk.BooleanVar(value=False)
         self.camara_puesta = ""
         self.var_texto_ia = tk.BooleanVar(value=False)
         self._ia_lote_hilo = None
@@ -1273,6 +1307,11 @@ class App:
         )
         self.casilla_camara.configure(command=self.poner_camara)
         self.casilla_camara.pack(side="left", padx=(12, 0))
+        self.casilla_gps = self._casilla(
+            fila_ia, "Add GPS", self.var_gps
+        )
+        self.casilla_gps.configure(command=self.poner_camara)
+        self.casilla_gps.pack(side="left", padx=(12, 0))
         fila_ajustes_ia = tk.Frame(texto, bg=TARJETA)
         fila_ajustes_ia.pack(fill="x", pady=(7, 0))
         tk.Label(fila_ajustes_ia, text="AI", bg=TARJETA, fg=CIAN,
@@ -1662,6 +1701,8 @@ class App:
             self.var_letra.set(letra)
         self.var_hashtags.set(bool(ajustes.get("hashtags", False)))
         self.var_camara.set(bool(ajustes.get("camara", False)))
+        self.var_gps.set(bool(ajustes.get("gps", False)))
+        self._estado_gps()
         self.var_texto_ia.set(bool(ajustes.get("texto_ia", False)))
         try:
             tope = int(ajustes.get("max_posts_dia", MAX_POSTS_DIA))
@@ -1805,6 +1846,7 @@ class App:
             "vigilar": self.var_vigilar.get(),
             "hashtags": self.var_hashtags.get(),
             "camara": self.var_camara.get(),
+            "gps": self.var_gps.get(),
             "texto_ia": self.var_texto_ia.get(),
             "max_posts_dia": self._tope_caja(),
             "hashtags_lista": list(self.hashtags),
@@ -2254,8 +2296,15 @@ class App:
         self._poner_texto(texto)
         self.escribir("Photo hashtags removed from the text.")
 
+    def _estado_gps(self):
+        """La casilla del GPS solo se puede usar con la de cámara."""
+        self.casilla_gps.configure(
+            state="normal" if self.var_camara.get() else "disabled"
+        )
+
     def poner_camara(self):
         """Pone o quita los datos de la cámara en el texto."""
+        self._estado_gps()
         if self.var_camara.get():
             self._agregar_camara()
         else:
@@ -2268,7 +2317,7 @@ class App:
             self.escribir("Add a photo first.")
             self.camara_puesta = ""
             return
-        datos = datos_camara(ruta)
+        datos = datos_camara(ruta, self.var_gps.get())
         if not datos:
             self._quitar_camara(sin_aviso=True)
             self.escribir(f"No camera data in {Path(ruta).name}.")
@@ -3774,7 +3823,7 @@ class App:
             propia = self.textos_fotos.get(ruta)
             texto_foto = propia if propia is not None else texto
             if self.var_camara.get():
-                datos = datos_camara(ruta)
+                datos = datos_camara(ruta, self.var_gps.get())
                 if datos and datos not in (texto_foto or ""):
                     texto_foto = f"{texto_foto}\n\n{datos}".strip()[:MAX_TEXTO]
             promedio = segundos_post / (numero - 1) if numero > 1 else 0.0

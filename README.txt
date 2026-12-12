@@ -255,6 +255,9 @@ photo at the end of the text, for example:
 - Check the box and the app adds the line of the photo you chose.
 - Choose another photo and the line changes to that photo.
 - Uncheck the box and the app takes the line out.
+- "Add GPS" adds the coordinates of the photo at the end of the line, for
+  example "4.7110, -74.0721". It is off by default, because the post shows
+  the place to everyone. It only works with "Add camera + EXIF" on.
 - With "One photo per post", each post gets the data of its own photo.
 - The photo must keep its data (EXIF). A copy without it has no camera
   info, and the app says so in "Activity". Photos from an iPhone keep

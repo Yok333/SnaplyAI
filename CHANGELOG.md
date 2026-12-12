@@ -35,6 +35,8 @@ of the window.
   the text,
   and it follows the photo you choose. Each post gets the data of its own
   photo. Photos in HEIC keep their data in the JPG that the app makes.
+- New box "Add GPS", next to it and off by default: it adds the
+  coordinates of the photo to the camera line.
 - New button "AI caption", at the top right of the post text. It writes the
   captions and the hashtags of the photo you choose, and one press puts them in
   the text box.
