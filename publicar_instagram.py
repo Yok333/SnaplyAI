@@ -262,7 +262,7 @@ PREFIJO_FALLO = "(failed) "
 COLOR_FALLO = "#ff8a80"
 AUMID = "SnaplyAI.Desktop"
 
-VERSION = "2.0"
+VERSION = "2.1"
 URL_WEB = "https://github.com/Yok333/snaply"
 URL_RELEASES = URL_WEB + "/releases"
 URL_ULTIMA_VERSION = "https://api.github.com/repos/Yok333/snaply/releases/latest"

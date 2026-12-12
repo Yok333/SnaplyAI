@@ -3,6 +3,23 @@
 What changed in each version of SnaplyAI. The app shows its version at the top
 of the window.
 
+## 2.1 — 2026-12-12
+
+- New icon: the camera and the paper plane on a rounded square. The shortcut
+  on the desktop and the taskbar show it.
+- The signature size starts at Small every time. You can choose Normal or
+  Large after that.
+- New option "Add camera + EXIF", in the post text block: it writes the
+  camera, the lens, the settings and the date of the photo at the end of the
+  text, and it follows the photo you choose. Each post gets the data of its
+  own photo. Photos in HEIC keep their data in the JPG that the app makes.
+- New box "Add GPS", next to it and off by default: it adds the coordinates
+  of the photo to the camera line.
+- With "AI text for each photo" on, the post text box shows the text of the
+  photo you choose in the list, and what you write goes to that photo.
+- With that option on, the app writes the text and the hashtags of each new
+  photo by itself, in the background, when you add it.
+
 ## 2.0 — 2026-12-12
 
 - The button "AI caption" is now "AI caption options".
@@ -22,23 +39,10 @@ of the window.
   the draft keeps them.
 - "Copy photo" is out of the app, with its Ctrl+C shortcut.
 - CaptionAI is now inside SnaplyAI. One program does the photos and the text.
-- The signature size starts at Small every time. You can choose Normal or
-  Large after that.
 
 - New option inside the post text block: "AI text for each photo", with
   "Write all with AI". It writes one text for each photo in the list, one
   after another, shows the progress and stops when you press "Stop AI text".
-- With that option on, the post text box shows the text of the photo you
-  choose in the list, and what you write goes to that photo.
-- With that option on, the app writes the text and the hashtags of each
-  new photo by itself, in the background, when you add it.
-- New option "Add camera + EXIF", in the post text block: it writes the
-  camera, the lens, the settings and the date of the photo at the end of
-  the text,
-  and it follows the photo you choose. Each post gets the data of its own
-  photo. Photos in HEIC keep their data in the JPG that the app makes.
-- New box "Add GPS", next to it and off by default: it adds the
-  coordinates of the photo to the camera line.
 - New button "AI caption", at the top right of the post text. It writes the
   captions and the hashtags of the photo you choose, and one press puts them in
   the text box.

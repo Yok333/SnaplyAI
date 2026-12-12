@@ -17,7 +17,7 @@ import winreg
 from pathlib import Path
 
 APP = "SnaplyAI"
-VERSION = "2.0"
+VERSION = "2.1"
 EXE_APP = "SnaplyAI.exe"
 EXE_QUITAR = "Uninstall SnaplyAI.exe"
 ARCHIVOS = (
