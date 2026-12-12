@@ -14,7 +14,7 @@ version at the top of the window, and tells you when a newer one is on GitHub.
 
 ## Download and install
 
-1. Open the [latest release](https://github.com/Yok333/snaply/releases/latest).
+1. Open the [latest release](https://github.com/Yok333/SnaplyAI/releases/latest).
 2. Download **`SnaplyAI-Setup.exe`**.
 3. Run it and press **Install**. The app goes in your own folder, with no
    administrator: `C:\Users\YourName\AppData\Local\Programs\SnaplyAI`.

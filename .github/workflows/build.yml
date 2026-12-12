@@ -101,7 +101,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           {
-            echo '![The SnaplyAI window](https://raw.githubusercontent.com/Yok333/snaply/main/screenshot.png)'
+            echo '![The SnaplyAI window](https://raw.githubusercontent.com/Yok333/SnaplyAI/main/screenshot.png)'
             echo
             echo "SnaplyAI ${GITHUB_REF_NAME#v} for Windows."
             echo
@@ -127,9 +127,9 @@ jobs:
             echo
             echo 'The number must be the same as the table. If it is not, the file arrived broken or someone changed it: download it again.'
             echo
-            echo "**What is new in this version:** [CHANGELOG.md](https://github.com/Yok333/snaply/blob/main/CHANGELOG.md)."
+            echo "**What is new in this version:** [CHANGELOG.md](https://github.com/Yok333/SnaplyAI/blob/main/CHANGELOG.md)."
             echo
-            echo 'All the notes are in the README: https://github.com/Yok333/snaply'
+            echo 'All the notes are in the README: https://github.com/Yok333/SnaplyAI'
           } > notas.md
           gh release create "$GITHUB_REF_NAME" salida/SnaplyAI-Setup.exe salida/SnaplyAI.exe \
             --title "SnaplyAI ${GITHUB_REF_NAME#v}" --notes-file notas.md

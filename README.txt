@@ -11,7 +11,7 @@ post them to your Instagram account: to the profile or to a story.
 How to install
 --------------
 Download the two programs from the Releases page of the project:
-https://github.com/Yok333/snaply/releases
+https://github.com/Yok333/SnaplyAI/releases
 
 1. Double-click "SnaplyAI-Setup.exe".
 2. Keep "Create a shortcut on the Desktop" if you want one there.
