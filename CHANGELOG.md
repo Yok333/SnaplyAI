@@ -22,6 +22,8 @@ of the window.
   the draft keeps them.
 - "Copy photo" is out of the app, with its Ctrl+C shortcut.
 - CaptionAI is now inside SnaplyAI. One program does the photos and the text.
+- The signature size starts at Small every time. You can choose Normal or
+  Large after that.
 
 - New option inside the post text block: "AI text for each photo", with
   "Write all with AI". It writes one text for each photo in the list, one

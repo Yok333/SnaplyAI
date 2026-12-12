@@ -340,7 +340,6 @@ POSICIONES_VIEJAS = {
     "Arriba derecha": "Top right",
     "Arriba izquierda": "Top left",
 }
-TAMANOS_VIEJOS = {"Chica": "Small", "Normal": "Normal", "Grande": "Large"}
 
 
 def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False):
@@ -874,7 +873,7 @@ class App:
         self.var_borde = tk.BooleanVar(value=True)
         self.var_firma = tk.BooleanVar(value=False)
         self.var_posicion = tk.StringVar(value="Bottom right")
-        self.var_tamano = tk.StringVar(value="Normal")
+        self.var_tamano = tk.StringVar(value="Small")
         self.var_letra = tk.StringVar(value="Segoe UI")
         self.var_opacidad = tk.DoubleVar(value=0.85)
         self.var_pausa = tk.IntVar(value=5)
@@ -1684,12 +1683,6 @@ class App:
         firma = str(ajustes.get("firma", ""))
         if firma:
             self.entrada_firma.insert(0, firma)
-        guardado = str(ajustes.get("firma_tamano", "Normal"))
-        # Los nombres viejos (Chica, Grande) se traducen; los nuevos valen tal cual.
-        tamano = TAMANOS_VIEJOS.get(guardado, guardado)
-        if tamano in TAMANOS_FIRMA:
-            self.var_tamano.set(tamano)
-            self.combo_tamano.set(tamano)
         letra = str(ajustes.get("firma_letra", "Segoe UI"))
         if letra in FUENTES_DISPONIBLES:
             self.var_letra.set(letra)
@@ -1831,7 +1824,6 @@ class App:
             "firma_activa": self.var_firma.get(),
             "firma": self.entrada_firma.get().strip(),
             "posicion": self.var_posicion.get(),
-            "firma_tamano": self.var_tamano.get(),
             "firma_letra": self.var_letra.get(),
             "firma_opacidad": round(self._estilo_firma()["opacidad"], 2),
             "pausa_minutos": self._minutos_pausa(),

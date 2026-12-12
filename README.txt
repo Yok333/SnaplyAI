@@ -367,14 +367,15 @@ White border and signature (block 4)
 - Signature: check "Signature on every photo" and type the text. Choose the
   corner in "Position": bottom or top, right or left. The signature is white
   with a black edge, so you can read it on the photo.
-- Signature size: Small, Normal or Large.
+- Signature size: the app always starts with Small. You can choose Normal
+  or Large.
 - Signature font: Segoe UI, Arial, Georgia, Times New Roman, Impact,
   Consolas or Cursive.
 - Opacity: move the bar from 20% to 100%. With less opacity, the signature
   looks softer.
 - The preview shows the border and the signature before you publish.
-- The app remembers these options, the font, the size, the opacity and the
-  signature text for the next time.
+- The app remembers these options, the font, the opacity and the signature
+  text for the next time. The size starts at Small every time.
 - It also remembers the target, the pause, and the size and position of the
   window. If the saved window is off the screen, the app centers it again.
 
