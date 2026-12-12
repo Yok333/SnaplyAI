@@ -560,28 +560,24 @@ def _fecha_exif(valor):
 def _coordenadas_gps(exif):
     """Las coordenadas de la foto como «4.7110, -74.0721», o ""."""
     try:
-        gps = exif.get_ifd(0x8825)
+        gps = exif.get_ifd(0x8825) or {}
     except Exception:  # noqa: BLE001 - sin GPS la línea sigue igual
-        return ""
-    if not gps:
         return ""
 
     def grados(valor):
         try:
-            partes = [float(x) for x in valor]
+            entero, minutos, segundos = (float(x) for x in valor)
         except (TypeError, ValueError):
             return None
-        if len(partes) != 3:
-            return None
-        return partes[0] + partes[1] / 60 + partes[2] / 3600
+        return entero + minutos / 60 + segundos / 3600
 
     latitud = grados(gps.get(2))
     longitud = grados(gps.get(4))
     if latitud is None or longitud is None:
         return ""
-    if str(gps.get(1, "N")).upper().startswith("S"):
+    if str(gps.get(1, "N")).upper() == "S":
         latitud = -latitud
-    if str(gps.get(3, "E")).upper().startswith("W"):
+    if str(gps.get(3, "E")).upper() == "W":
         longitud = -longitud
     return f"{latitud:.4f}, {longitud:.4f}"
 
@@ -1307,9 +1303,7 @@ class App:
         )
         self.casilla_camara.configure(command=self.poner_camara)
         self.casilla_camara.pack(side="left", padx=(12, 0))
-        self.casilla_gps = self._casilla(
-            fila_ia, "Add GPS", self.var_gps
-        )
+        self.casilla_gps = self._casilla(fila_ia, "Add GPS", self.var_gps)
         self.casilla_gps.configure(command=self.poner_camara)
         self.casilla_gps.pack(side="left", padx=(12, 0))
         fila_ajustes_ia = tk.Frame(texto, bg=TARJETA)
