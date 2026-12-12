@@ -247,10 +247,10 @@ To change the list, press "Edit hashtags":
 
 Camera info (block 3)
 ---------------------
-"Add camera info" writes the camera and the settings of the photo at the
-end of the text, for example:
+"Add camera + EXIF" writes the camera, the settings and the date of the
+photo at the end of the text, for example:
 
-    Sony ILCE-7M4 · FE 35mm F1.8 · 35mm · f/1.8 · 1/250s · ISO 400
+    Sony ILCE-7M4 · FE 35mm F1.8 · 35mm · f/1.8 · 1/250s · ISO 400 · 12 Dec 2026
 
 - Check the box and the app adds the line of the photo you chose.
 - Choose another photo and the line changes to that photo.

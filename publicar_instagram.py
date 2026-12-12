@@ -20,6 +20,7 @@ import time
 import threading
 import traceback
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 import tkinter as tk
@@ -538,8 +539,26 @@ def _obturador_exif(valor):
     return f"1/{round(1 / segundos)}s"
 
 
+_MESES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _fecha_exif(valor):
+    """La fecha de la foto como «12 Dec 2026», o ""."""
+    texto = str(valor or "").strip()
+    if not texto:
+        return ""
+    for formato in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y:%m:%d"):
+        try:
+            fecha = datetime.strptime(texto, formato)
+        except ValueError:
+            continue
+        return f"{fecha.day} {_MESES[fecha.month - 1]} {fecha.year}"
+    return ""
+
+
 def datos_camara(ruta):
-    """La cámara y sus ajustes en una línea, o "" si la foto no los tiene."""
+    """La cámara, sus ajustes y la fecha en una línea, o ""."""
     try:
         with Image.open(ruta) as imagen:
             exif = imagen.getexif()
@@ -569,6 +588,11 @@ def datos_camara(ruta):
     )
     if iso:
         partes.append(f"ISO {int(iso)}")
+    fecha = _fecha_exif(
+        _valor_exif(exif, "DateTimeOriginal") or _valor_exif(exif, "DateTime")
+    )
+    if fecha:
+        partes.append(fecha)
     return " · ".join(partes)
 
 
@@ -1245,7 +1269,7 @@ class App:
             fila_ia, text="Edit hashtags", command=self.editar_hashtags
         ).pack(side="left", padx=(10, 0))
         self.casilla_camara = self._casilla(
-            fila_ia, "Add camera info", self.var_camara
+            fila_ia, "Add camera + EXIF", self.var_camara
         )
         self.casilla_camara.configure(command=self.poner_camara)
         self.casilla_camara.pack(side="left", padx=(12, 0))
@@ -1374,6 +1398,12 @@ class App:
             width=15, values=list(FUENTES_DISPONIBLES),
         )
         self.combo_letra.pack(side="left", padx=(8, 16))
+        self.combo_tamano.bind(
+            "<<ComboboxSelected>>", lambda _e: self._guardar_ajustes()
+        )
+        self.combo_letra.bind(
+            "<<ComboboxSelected>>", lambda _e: self._guardar_ajustes()
+        )
 
         tk.Label(opciones, text="Opacity", bg=TARJETA, fg=TEXTO_SUAVE,
                  font=(FUENTE, 9)).pack(side="left")
@@ -1621,11 +1651,12 @@ class App:
         firma = str(ajustes.get("firma", ""))
         if firma:
             self.entrada_firma.insert(0, firma)
-        tamano = TAMANOS_VIEJOS.get(
-            str(ajustes.get("firma_tamano", "Normal")), "Normal"
-        )
+        guardado = str(ajustes.get("firma_tamano", "Normal"))
+        # Los nombres viejos (Chica, Grande) se traducen; los nuevos valen tal cual.
+        tamano = TAMANOS_VIEJOS.get(guardado, guardado)
         if tamano in TAMANOS_FIRMA:
             self.var_tamano.set(tamano)
+            self.combo_tamano.set(tamano)
         letra = str(ajustes.get("firma_letra", "Segoe UI"))
         if letra in FUENTES_DISPONIBLES:
             self.var_letra.set(letra)

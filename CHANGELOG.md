@@ -30,8 +30,9 @@ of the window.
   choose in the list, and what you write goes to that photo.
 - With that option on, the app writes the text and the hashtags of each
   new photo by itself, in the background, when you add it.
-- New option "Add camera info", in the post text block: it writes the
-  camera, the lens and the settings of the photo at the end of the text,
+- New option "Add camera + EXIF", in the post text block: it writes the
+  camera, the lens, the settings and the date of the photo at the end of
+  the text,
   and it follows the photo you choose. Each post gets the data of its own
   photo. Photos in HEIC keep their data in the JPG that the app makes.
 - New button "AI caption", at the top right of the post text. It writes the
