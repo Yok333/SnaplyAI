@@ -35,17 +35,17 @@ Info.lua is inside it.
 TELL LIGHTROOM WHERE THE APP IS
 -------------------------------
 You do not need to do anything the first time. If the plugin does not find
-the app, it shows a dialog to choose the file "Snaply.exe".
+the app, it shows a dialog to choose the file "SnaplyAI.exe".
 When you choose it, the plugin opens the app and saves the path in
 "ruta_app.txt". Next time it does not ask again.
 
 If you cancel the dialog, the app does not open. You can type the path by
 hand in "ruta_app.txt", in one line. Example:
 
-    C:\Users\YourName\Desktop\Snaply.exe
+    C:\Users\YourName\Desktop\SnaplyAI.exe
 
 If the saved path stops working (for example, if you move the .exe), the
-plugin looks for "Snaply.exe" in the plugin folder, in its
+plugin looks for "SnaplyAI.exe" in the plugin folder, in its
 parent folder, on the Desktop and in Documents. If it does not find it, it
 shows the dialog again.
 

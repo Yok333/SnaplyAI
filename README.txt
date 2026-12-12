@@ -1,5 +1,5 @@
-SNAPPLY
-=======
+SNAPPLYAI
+=========
 Publish photos to Instagram.
 
 What it does
@@ -13,19 +13,19 @@ How to install
 Download the two programs from the Releases page of the project:
 https://github.com/Yok333/snaply/releases
 
-1. Double-click "Snaply-Setup.exe".
+1. Double-click "SnaplyAI-Setup.exe".
 2. Keep "Create a shortcut on the Desktop" if you want one there.
 3. Press "Install". The app goes in your own folder, with no administrator:
-   C:\Users\YourName\AppData\Local\Programs\Snaply
-4. Open Snaply from the Desktop or from the Start menu.
+   C:\Users\YourName\AppData\Local\Programs\SnaplyAI
+4. Open SnaplyAI from the Desktop or from the Start menu.
 
-To remove it, open Windows Settings, then Apps, then Snaply, then Uninstall.
+To remove it, open Windows Settings, then Apps, then SnaplyAI, then Uninstall.
 Windows asks if you also want to delete the saved data.
 
 
 How to open the app
 -------------------
-Double-click "Snaply.exe" (or the shortcut that the installer makes).
+Double-click "SnaplyAI.exe" (or the shortcut that the installer makes).
 
 You do not need to install Python. The first time, Windows can take a few
 seconds, because the program unpacks itself.
@@ -69,10 +69,10 @@ another folder, the watched folder changes to that one.
 With the box checked, the app looks at the folder every 2 seconds and adds
 the new photos by itself. The label next to the button shows the folder.
 
-The app opens JPG, PNG, WEBP and BMP. It does not open HEIC photos (the
-format of many iPhones), so it does not add them: if you drop one, the app
-says so in "Activity". Export the photo as JPG first, with the phone or with
-Lightroom Classic.
+The app opens JPG, PNG, WEBP and BMP. It also opens HEIC and HEIF photos,
+the format of many iPhones: the app turns them into JPG when you add them,
+with the full size and the colours of the phone. Your HEIC file stays where
+it is.
 
 "Include subfolders" makes the folder choices go into the subfolders too. It
 works for "Choose folder", for a folder you drop, and for the watch. Leave it
@@ -245,37 +245,68 @@ To change the list, press "Edit hashtags":
   30.
 
 
-Text ideas from an AI (block 3)
--------------------------------
-The app does not use an AI service by itself and does not keep any key. It
-opens the AI you already use, in your browser, with the request ready:
+AI captions inside the app (block 3)
+------------------------------------
+"AI caption options", at the top right of block 3, writes the text with the
+engine of CaptionAI, now inside SnaplyAI.
 
-1. Choose the site in "AI": ChatGPT, Claude, Gemini, Grok or Copilot.
-2. Choose the language of your post in "Text in": Spanish or English.
-3. Press "AI text ideas".
+The options of the AI are in block 3, in the same row as the hashtags:
+the engine, the language of the text, the tone, how many captions and how
+many hashtags. The app remembers them.
 
-The app copies a request and opens the site. The app remembers these two
-choices for the next time.
+1. Choose the photo in the list.
+2. Press "AI caption options".
+3. Press "Write captions". The local AI takes a few seconds for each photo.
+4. Choose a caption in the list and press "Use caption + hashtags" or
+   "Use caption only". The text goes to the box of block 3, ready to publish.
 
-In the AI chat:
+To write the text of many photos at once, use the option in block 3:
 
-1. Paste the request with Ctrl+V. Some sites put it in the chat by
-   themselves; if not, paste it.
-2. Add the photo you choose, with the button of the chat or by dragging it.
-3. Copy the answer, which has the text and 20 hashtags, and paste it in the
-   text box of the app. The hashtags are there, in the answer, so you always
-   see them and you can change them.
+1. Tick "AI text for each photo". A box with the option appears below the
+   hashtags, inside the post text block.
+2. Press "Write all with AI". The app writes one text for each photo in the
+   list, one photo behind another, and shows the progress.
+3. Press "Stop AI text" to stop after the photo in progress.
+4. Use "One photo per post" in the publish block. Each post takes the text
+   of its photo. "Text for each photo", at the top right, shows these texts
+   and lets you change them.
 
-If you already wrote a text, the request asks the AI to keep the idea. If you
-chose a photo in the list, the request gives its name. "Activity" says that
-the request is in the clipboard.
+The local AI writes one photo in a few seconds. The option uses the
+engine, the language and the tone of the controls in block 3.
 
-"Copy photo", under the preview, puts the photo you choose in the Windows
-clipboard. Then click in the AI chat and press Ctrl+V: the photo goes in,
-without dragging the file.
+"AI caption options" also has the API key, the address and the model, and the
+button that downloads the local model. The captions go in the same window.
 
-The copy replaces what was in the clipboard, text included. So paste the
-request first, and copy the photo after that.
+English is the language of the app. Spanish and Swedish are there too. The
+local model writes in English and in Spanish; for Swedish it uses the Demo
+engine or the API.
+
+The engines:
+- "Auto": the API if you set a key, then the local AI if it is installed,
+  then "Demo".
+- "Local AI": a small model on this PC. No key and no network after the
+  download. The button downloads it once: 332 MB.
+- "Demo": reads the light, the colour, the framing and the data of the photo.
+- "API": any OpenAI-compatible address. Set the key, the address and the
+  model, and press "Test the API".
+
+The key stays in "datos/ia/config.json" and the history of the captions in
+"datos/ia/history.db": both go in the "Backup". The local model goes in your
+Windows profile. SnaplyAI uses the model of CaptionAI if it is already in this
+PC, so you download it only once.
+
+Turn the photo in the preview
+-----------------------------
+Under the preview there are four buttons. They work on the photo you see,
+the one you chose in the list:
+
+- "Left" and "Right" turn the photo a quarter turn.
+- "Flip" puts the photo the other way round, like a mirror.
+- "Reset" puts the photo back as it was.
+
+The app posts the photo turned, and the border and the signature follow it.
+The line under the preview says the turn and the mirror of the photo. The
+app keeps them with the draft, so they are there the next time.
 
 
 Several photos, one by one
@@ -348,7 +379,7 @@ Install it once:
 2. In Lightroom Classic: File > Plug-in Manager > Add. Choose the file
    "Info.lua" in that folder and press Open. Then press Done.
 3. The first time you export, if the plugin does not find the app, it asks
-   you to choose "Snaply.exe". It saves the path for next time.
+   you to choose "SnaplyAI.exe". It saves the path for next time.
 
 Use it:
 
@@ -368,7 +399,7 @@ Open the app with photos already chosen
 ---------------------------------------
 From a terminal:
 
-    "Snaply.exe" "C:\photos\one.jpg" "C:\photos\two.jpg"
+    "SnaplyAI.exe" "C:\photos\one.jpg" "C:\photos\two.jpg"
 
 
 One copy at a time
@@ -451,7 +482,6 @@ Shortcuts
 ---------
 - Ctrl+P: publish.
 - Ctrl+O: add photos.
-- Ctrl+C: copy the photo you chose, when the photo list has the focus.
 - Delete: remove the photos you chose, when the photo list has the focus.
 
 
@@ -483,7 +513,7 @@ On the phone (Android)
 ----------------------
 "Snaply.apk" is the same idea for Android: pick photos, white border,
 signature, text, and a share to Instagram for each photo. Instagram does not
-let another app publish by itself on Android, so Snaply opens the share window
+let another app publish by itself on Android, so the Android app opens the share window
 with the photo and the text, and you press "Publish" in Instagram. Copy the
 file to the phone, open it, allow the install and open Snaply. The steps are in
 "android/README.txt".
@@ -491,12 +521,13 @@ file to the phone, open it, allow the install and open Snaply. The steps are in
 
 Files
 -----
-Snaply Setup.exe        The installer. It copies the program to your user
+SnaplyAI Setup.exe        The installer. It copies the program to your user
                         folder, makes the shortcuts and removes it.
-Snaply.exe              The program, to use it without installing.
+SnaplyAI.exe              The program, to use it without installing.
 README.txt              These instructions.
 LICENSE                 The MIT license of the project.
-logo.png                The logo of the app, at the top of the window.
+logo.png                The logo of the app, with the name SnaplyAI.
+logo_marca.png          The camera and the speech bubble, at the top left.
 icono.ico               The icon of the app, in Windows.
 datos/                  Saved user, session, posted photos, hashtags, texts
                         and the activity log. Created when you use it.
@@ -510,6 +541,6 @@ requirements.txt        Libraries for the source code.
 
 License
 -------
-Snaply is free and open software, under the MIT license. You can read it in
+SnaplyAI is free and open software, under the MIT license. You can read it in
 "LICENSE". You can use it, copy it, change it and sell it, also in your own
 projects. Keep the copyright notice and the license text.

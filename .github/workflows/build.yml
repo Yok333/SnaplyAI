@@ -45,25 +45,29 @@ jobs:
             exit 1
           fi
 
-      - name: Build Snaply.exe
+      - name: Build SnaplyAI.exe
         run: >
           python -m PyInstaller --noconfirm --clean --onefile --windowed
-          --name "Snaply" --icon icono.ico
+          --name "SnaplyAI" --icon icono.ico
           --add-data "icono.ico;." --add-data "logo.png;."
+          --add-data "logo_marca.png;."
+          --add-data "assets/local_ai;assets/local_ai"
+          --hidden-import caption_window --hidden-import captionai
           --collect-all tkinterdnd2 --collect-all pillow_heif
           publicar_instagram.py
 
       - name: Build the installer
         shell: bash
         run: |
-          cp dist/Snaply.exe Snaply.exe
+          cp dist/SnaplyAI.exe SnaplyAI.exe
           python -m PyInstaller --noconfirm --clean --onefile --windowed \
-            --name "Snaply Setup" --icon icono.ico \
-            --add-data "Snaply.exe;." --add-data "icono.ico;." \
-            --add-data "logo.png;." --add-data "README.txt;." instalador.py
+            --name "SnaplyAI Setup" --icon icono.ico \
+            --add-data "SnaplyAI.exe;." --add-data "icono.ico;." \
+            --add-data "logo.png;." --add-data "logo_marca.png;." \
+            --add-data "README.txt;." instalador.py
           mkdir -p salida
-          cp dist/Snaply.exe salida/Snaply.exe
-          cp "dist/Snaply Setup.exe" salida/Snaply-Setup.exe
+          cp dist/SnaplyAI.exe salida/SnaplyAI.exe
+          cp "dist/SnaplyAI Setup.exe" salida/SnaplyAI-Setup.exe
 
       # Opcional: firma los dos programas. Hace falta un certificado, ver SIGNING.md.
       - name: Sign the programs (only with a certificate)
@@ -78,7 +82,7 @@ jobs:
           $signtool = Get-ChildItem $kits -Recurse -Filter signtool.exe |
             Where-Object { $_.FullName -like "*x64*" } |
             Sort-Object FullName -Descending | Select-Object -First 1
-          foreach ($exe in @("salida\Snaply.exe", "salida\Snaply-Setup.exe")) {
+          foreach ($exe in @("salida\SnaplyAI.exe", "salida\SnaplyAI-Setup.exe")) {
             & $signtool.FullName sign /f $archivo /p $env:CONTRASENA /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe
           }
 
@@ -86,8 +90,8 @@ jobs:
         shell: bash
         run: |
           cd salida
-          # sha256sum marca los archivos con *: sale un nombre como *Snaply.exe.
-          sha256sum Snaply.exe Snaply-Setup.exe | sed 's/ \*/  /' | tee ../SUMAS.txt
+          # sha256sum marca los archivos con *: sale un nombre como *SnaplyAI.exe.
+          sha256sum SnaplyAI.exe SnaplyAI-Setup.exe | sed 's/ \*/  /' | tee ../SUMAS.txt
           cat ../SUMAS.txt
 
       - name: Release
@@ -97,15 +101,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           {
-            echo '![The Snaply window](https://raw.githubusercontent.com/Yok333/snaply/main/screenshot.png)'
+            echo '![The SnaplyAI window](https://raw.githubusercontent.com/Yok333/snaply/main/screenshot.png)'
             echo
-            echo "Snaply ${GITHUB_REF_NAME#v} for Windows."
+            echo "SnaplyAI ${GITHUB_REF_NAME#v} for Windows."
             echo
-            echo '**Install:** download Snaply-Setup.exe and run it. It puts the app in your own folder, with no administrator, and makes a shortcut. Snaply.exe runs the app without installing it.'
+            echo '**Install:** download SnaplyAI-Setup.exe and run it. It puts the app in your own folder, with no administrator, and makes a shortcut. SnaplyAI.exe runs the app without installing it.'
             echo
             echo '**Windows may say "Windows protected your PC"** the first time, because the program has no digital signature. Press **More info**, then **Run anyway**.'
             echo
-            echo '**You need** Windows 10 or 11 and your own Instagram account. Snaply logs in as you, so Instagram can ask you to confirm the login the first time.'
+            echo '**You need** Windows 10 or 11 and your own Instagram account. SnaplyAI logs in as you, so Instagram can ask you to confirm the login the first time.'
             echo
             echo '## Check that the file arrived complete (SHA256)'
             echo
@@ -118,7 +122,7 @@ jobs:
             echo 'In Windows, open the folder where you saved the file and run:'
             echo
             echo '```'
-            echo 'certutil -hashfile Snaply-Setup.exe SHA256'
+            echo 'certutil -hashfile SnaplyAI-Setup.exe SHA256'
             echo '```'
             echo
             echo 'The number must be the same as the table. If it is not, the file arrived broken or someone changed it: download it again.'
@@ -127,11 +131,11 @@ jobs:
             echo
             echo 'All the notes are in the README: https://github.com/Yok333/snaply'
           } > notas.md
-          gh release create "$GITHUB_REF_NAME" salida/Snaply-Setup.exe salida/Snaply.exe \
-            --title "Snaply ${GITHUB_REF_NAME#v}" --notes-file notas.md
+          gh release create "$GITHUB_REF_NAME" salida/SnaplyAI-Setup.exe salida/SnaplyAI.exe \
+            --title "SnaplyAI ${GITHUB_REF_NAME#v}" --notes-file notas.md
 
       - name: Keep the programs
         uses: actions/upload-artifact@v4
         with:
-          name: snaply-windows
+          name: snaplyai-windows
           path: salida/*.exe

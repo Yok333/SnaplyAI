@@ -1,6 +1,6 @@
-"""Instalador y desinstalador de Snaply, para el usuario de Windows.
+"""Instalador y desinstalador de SnaplyAI, para el usuario de Windows.
 
-Un solo programa hace las dos cosas: si se llama «Uninstall Snaply.exe» o
+Un solo programa hace las dos cosas: si se llama «Uninstall SnaplyAI.exe» o
 recibe «--uninstall», quita la app; si no, la instala. No necesita
 administrador: todo va a la carpeta del usuario.
 """
@@ -16,13 +16,15 @@ import tkinter as tk
 import winreg
 from pathlib import Path
 
-APP = "Snaply"
-VERSION = "1.2"
-EXE_APP = "Snaply.exe"
-EXE_QUITAR = "Uninstall Snaply.exe"
-ARCHIVOS = ("Snaply.exe", "icono.ico", "logo.png", "README.txt")
+APP = "SnaplyAI"
+VERSION = "2.0"
+EXE_APP = "SnaplyAI.exe"
+EXE_QUITAR = "Uninstall SnaplyAI.exe"
+ARCHIVOS = (
+    "SnaplyAI.exe", "icono.ico", "logo.png", "logo_marca.png", "README.txt"
+)
 CLAVE_DESINSTALACION = (
-    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Snaply"
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SnaplyAI"
 )
 FONDO = "#07070f"
 TARJETA = "#0d1330"
@@ -81,7 +83,7 @@ def crear_acceso(destino, exe):
 
 
 def registrar(destino, exe):
-    """Pone Snaply en la lista de programas de Windows, con su quitar."""
+    """Pone SnaplyAI en la lista de programas de Windows, con su quitar."""
     quitar = destino / EXE_QUITAR
     tamano = sum(
         archivo.stat().st_size for archivo in destino.glob("*")

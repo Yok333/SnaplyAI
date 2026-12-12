@@ -1,7 +1,49 @@
 # Changelog
 
-What changed in each version of Snaply. The app shows its version at the top
+What changed in each version of SnaplyAI. The app shows its version at the top
 of the window.
+
+## 2.0 — 2026-12-12
+
+- The button "AI caption" is now "AI caption options".
+- The app starts with 1 caption. You choose if you want more, up to 5.
+- The local AI is much faster: one answer with all the captions, and a
+  smaller copy of the photo. One photo takes a few seconds, not half a
+  minute.
+- English is the language of the app. Spanish and Swedish are extras. The
+  local model writes in English and Spanish, so Swedish uses the API or
+  Demo.
+- The options of the AI are inside SnaplyAI, in the post text block: the
+  engine, the language, the tone, the captions and the hashtags. The old
+  button "AI text ideas" and the ChatGPT, Claude, Gemini, Grok and Copilot
+  list are out of the app.
+- Under the preview, four buttons turn the photo: "Left", "Right", the
+  mirror with "Flip", and "Reset". The post and the preview follow them, and
+  the draft keeps them.
+- "Copy photo" is out of the app, with its Ctrl+C shortcut.
+- CaptionAI is now inside SnaplyAI. One program does the photos and the text.
+
+- New option inside the post text block: "AI text for each photo", with
+  "Write all with AI". It writes one text for each photo in the list, one
+  after another, shows the progress and stops when you press "Stop AI text".
+- New button "AI caption", at the top right of the post text. It writes the
+  captions and the hashtags of the photo you choose, and one press puts them in
+  the text box.
+- Three engines: a small vision model on your PC with no key and no network,
+  the measured demo engine, and any OpenAI-compatible API. "Test the API"
+  checks the key, the address and the model.
+- The language (English, Spanish, Swedish), the tone, the number of captions
+  and the number of hashtags are yours to choose. The window remembers them.
+- The captions and the key stay in "datos/ia", so the "Backup" takes them. The
+  local model stays in your Windows profile and SnaplyAI reuses the one that
+  CaptionAI downloaded before.
+- The app is called SnaplyAI, with the new logo of a camera and a speech
+  bubble, and the icon in the taskbar follows the same art.
+- The small windows show the icon of the app in the title bar.
+- When Instagram does not answer, the app says "No connection to Instagram"
+  instead of the technical error of the library.
+- If the engine stops in the middle of a photo, the app uses the local AI or
+  Demo and says why.
 
 ## 1.2 — 2026-12-11
 
@@ -36,6 +78,6 @@ First public version.
   day.
 - The list, the text and the settings are saved. The posted photos are marked
   so you do not post them twice.
-- Lightroom Classic plugin, to send the selected photo to Snaply.
+- Lightroom Classic plugin, to send the selected photo to SnaplyAI.
 - Installer for Windows, with a shortcut and an uninstaller.
 - The window is in English. The source code is free, under the MIT license.

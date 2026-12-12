@@ -1,26 +1,26 @@
-# Snaply
+# SnaplyAI
 
 Publish photos to Instagram from Windows, with a white border and your signature.
 
-<p align="center"><img src="logo.png" alt="Snaply" width="320"></p>
+<p align="center"><img src="logo.png" alt="SnaplyAI" width="320"></p>
 
-<p align="center"><img src="screenshot.png" alt="The Snaply window, with three photos, the white border and the signature" width="820"></p>
+<p align="center"><img src="screenshot.png" alt="The SnaplyAI window, with three photos, the white border and the signature" width="820"></p>
 
-<p align="center"><i>The Snaply window: your photos, the preview with the white border
+<p align="center"><i>The SnaplyAI window: your photos, the preview with the white border
 and the signature, the text of the post, and the publish options.</i></p>
 
-Current version: **1.2**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
+Current version: **2.0**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
 version at the top of the window, and tells you when a newer one is on GitHub.
 
 ## Download and install
 
 1. Open the [latest release](https://github.com/Yok333/snaply/releases/latest).
-2. Download **`Snaply-Setup.exe`**.
+2. Download **`SnaplyAI-Setup.exe`**.
 3. Run it and press **Install**. The app goes in your own folder, with no
-   administrator: `C:\Users\YourName\AppData\Local\Programs\Snaply`.
-4. Open **Snaply** from the Start menu or from the Desktop.
+   administrator: `C:\Users\YourName\AppData\Local\Programs\SnaplyAI`.
+4. Open **SnaplyAI** from the Start menu or from the Desktop.
 
-**`Snaply.exe`**, in the same release, runs the app without installing it.
+**`SnaplyAI.exe`**, in the same release, runs the app without installing it.
 
 ### Windows says "Windows protected your PC"
 
@@ -31,24 +31,50 @@ new programs that few people have downloaded yet.
 ### What you need
 
 - Windows 10 or Windows 11.
-- Your own Instagram account. Snaply logs in as you, like other desktop tools,
+- Your own Instagram account. SnaplyAI logs in as you, like other desktop tools,
   so Instagram can ask you to confirm the login the first time.
 
 ## What it does
 
 - Pick one or many photos from your computer, also the HEIC and HEIF photos
-  of an iPhone: Snaply turns them into JPG when you add them.
+  of an iPhone: SnaplyAI turns them into JPG when you add them.
 - Make each photo square with a white border, as the Instagram feed shows it.
 - Write your name in a corner of every photo, as a signature.
-- Write the text of the post, with hashtags. Snaply counts the 2200 characters.
+- Write the text of the post, with hashtags. SnaplyAI counts the 2200 characters.
+- Write the caption with AI: SnaplyAI reads the photo and gives you captions
+  and hashtags, with a small offline model, with the measured demo engine or
+  with any OpenAI-compatible API. Press the caption and it goes to the text box.
 - Publish to your profile or to your stories, one photo after another, with a
   pause between them.
 - Save the list and the text, so you can continue later.
-- Lightroom Classic plugin, to send the selected photo to Snaply.
+- Lightroom Classic plugin, to send the selected photo to SnaplyAI.
 
-Your user and your password go only to Instagram. Snaply saves the session and,
+Your user and your password go only to Instagram. SnaplyAI saves the session and,
 if you tick the box, the password in your computer, in the `datos` folder, with
 the Windows encryption. Nothing goes to another server.
+
+## AI captions
+
+Press **AI caption options**, at the top right of the post text, and choose the
+photo in the list. The window writes captions and hashtags for that photo:
+
+- **Local AI** runs a small vision model on your PC. No key, and no photo
+  leaves the computer. The model is 332 MB and you download it once.
+- **Demo** reads the light, the colour and the data of the photo.
+- **API** uses any OpenAI-compatible address with your key.
+
+**Many photos at once.** Tick **AI text for each photo**, in the post text
+block, and press **Write all with AI**. SnaplyAI writes a text for each photo
+in the list, with the progress in the activity line, and **Stop AI text**
+stops it. Use **One photo per post** to publish each photo with its own
+text. **Text for each photo** shows the texts and lets you change them.
+
+Turn a photo with **Left**, **Right**, **Flip** or **Reset**, under the
+preview. The app posts the photo turned, and the border and the signature
+follow it.
+
+The captions and the key stay in the `datos` folder, in `datos/ia`. The old
+app, CaptionAI, wrote these captions: SnaplyAI has it inside.
 
 ## Build it yourself
 

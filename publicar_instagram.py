@@ -9,6 +9,7 @@ import ctypes
 import hashlib
 import io
 import json
+import os
 import queue
 import re
 import shutil
@@ -18,10 +19,8 @@ import tempfile
 import time
 import threading
 import traceback
-import webbrowser
 import zipfile
 from pathlib import Path
-from urllib.parse import quote
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -73,6 +72,8 @@ def carpeta_base():
 
 BASE_DIR = carpeta_base()
 DATA_DIR = BASE_DIR / "datos"
+# Ajustes e historial de los textos con IA, en la carpeta de datos de la app.
+os.environ.setdefault("SNAPPLYAI_DIR", str(DATA_DIR / "ia"))
 SESSION_FILE = DATA_DIR / "sesion.json"
 USER_FILE = DATA_DIR / "usuario.txt"
 PASSWORD_FILE = DATA_DIR / "clave.bin"
@@ -118,7 +119,7 @@ def cifrar_clave(texto):
     salida = _Blob()
     try:
         correcto = crypt32.CryptProtectData(
-            ctypes.byref(entrada), "Snaply", None, None, None, 0x1,
+            ctypes.byref(entrada), "SnaplyAI", None, None, None, 0x1,
             ctypes.byref(salida),
         )
     except (AttributeError, OSError):
@@ -169,16 +170,41 @@ MAX_TEXTO = 2200
 MAX_HASHTAGS = 30        # los que acepta Instagram en un pie de foto
 MAX_CARRUSEL = 10        # fotos como máximo en un carrusel
 
-# Sitios de IA para pedir ideas de texto: (dirección, admite el texto en el enlace).
-SITIOS_IA = {
-    "ChatGPT": ("https://chatgpt.com/", True),
-    "Claude": ("https://claude.ai/new", True),
-    "Gemini": ("https://gemini.google.com/app", False),
-    "Grok": ("https://grok.com/", True),
-    "Copilot": ("https://copilot.microsoft.com/", False),
+# Motor de textos de CaptionAI, ya dentro de SnaplyAI.
+MOTORES_CAPTION = {"Auto": "auto", "Local AI": "local", "Demo": "demo", "API": "api"}
+IDIOMAS_CAPTION = {"English": "en", "Spanish": "es", "Swedish": "sv"}
+TONOS_CAPTION = {
+    "Artistic": "artistic",
+    "Professional": "professional",
+    "Emotional": "emotional",
+    "Documentary": "documentary",
+    "Funny": "funny",
 }
 
-IDIOMAS_IA = ("Spanish", "English")
+
+def motor_caption():
+    """Abre el motor de textos de SnaplyAI. Devuelve None si no esta."""
+    try:
+        from captionai import service as servicio
+        from captionai.ai.api_check import check_api
+        from captionai.config import (
+            DEFAULT_API_BASE, DEFAULT_API_MODEL, load_settings, save_settings,
+        )
+        from captionai.local_ai import MODEL_NAME, local_ai
+        from captionai.storage import HistoryStore
+    except Exception:  # noqa: BLE001 - sin el motor la app funciona igual
+        return None
+    return {
+        "servicio": servicio,
+        "check_api": check_api,
+        "base": DEFAULT_API_BASE,
+        "modelo": DEFAULT_API_MODEL,
+        "cargar": load_settings,
+        "guardar": save_settings,
+        "local_ai": local_ai,
+        "modelo_local": MODEL_NAME,
+        "HistoryStore": HistoryStore,
+    }
 
 # Hashtags de fotografía que pone la app. Van en inglés: son las que más
 # gente busca en todo el mundo, y promueven la foto y al fotógrafo.
@@ -233,14 +259,15 @@ TEXTO_SUAVE = "#8b93c4"
 ACENTO = "#ff2e88"
 PREFIJO_FALLO = "(failed) "
 COLOR_FALLO = "#ff8a80"
-AUMID = "Snaply.Desktop"
+AUMID = "SnaplyAI.Desktop"
 
-VERSION = "1.2"
+VERSION = "2.0"
 URL_WEB = "https://github.com/Yok333/snaply"
 URL_RELEASES = URL_WEB + "/releases"
 URL_ULTIMA_VERSION = "https://api.github.com/repos/Yok333/snaply/releases/latest"
 ICONO = "icono.ico"
 LOGO = "logo.png"
+LOGO_MARCA = "logo_marca.png"
 ACENTO_CLARO = "#ff67a8"
 CIAN = "#22d3ee"
 MORADO = "#8b5cf6"
@@ -315,11 +342,12 @@ POSICIONES_VIEJAS = {
 TAMANOS_VIEJOS = {"Chica": "Small", "Normal": "Normal", "Grande": "Large"}
 
 
-def ajustar_imagen(imagen, borde_blanco=True):
+def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False):
     """Ajusta la foto a la medida que acepta el feed.
 
     Con borde blanco, la foto queda cuadrada y se completa con blanco.
     Sin borde, recorta el centro a la relación del feed. Máximo 1440 px.
+    El giro y el espejo se aplican antes de cuadrar la foto.
     """
     imagen = ImageOps.exif_transpose(imagen)
     if imagen.mode in ("RGBA", "LA", "P"):
@@ -329,6 +357,17 @@ def ajustar_imagen(imagen, borde_blanco=True):
         imagen = fondo
     else:
         imagen = imagen.convert("RGB")
+
+    giro = int(giro or 0) % 360
+    girar = getattr(Image, "Transpose", Image)
+    if giro == 90:
+        imagen = imagen.transpose(girar.ROTATE_270)
+    elif giro == 180:
+        imagen = imagen.transpose(girar.ROTATE_180)
+    elif giro == 270:
+        imagen = imagen.transpose(girar.ROTATE_90)
+    if voltear:
+        imagen = ImageOps.mirror(imagen)
 
     ancho, alto = imagen.size
     if ancho < 1 or alto < 1:
@@ -502,11 +541,12 @@ def pasar_a_srgb(imagen, perfil):
 
 
 def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
-                  posicion="abajo_derecha", estilo=None):
+                  posicion="abajo_derecha", estilo=None, giro=0,
+                  voltear=False):
     """Copia la foto como JPEG, ajustada y con la firma si se pidió."""
     with Image.open(origen) as original:
         perfil = original.info.get("icc_profile")
-        imagen = ajustar_imagen(original, borde_blanco)
+        imagen = ajustar_imagen(original, borde_blanco, giro, voltear)
     imagen, perfil = pasar_a_srgb(imagen, perfil)
     imagen = dibujar_firma(imagen, firma, posicion, estilo)
 
@@ -520,89 +560,6 @@ def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
     else:
         imagen.save(destino, "JPEG", quality=92)
     return destino
-
-
-class _CabeceraBitmap(ctypes.Structure):
-    """BITMAPINFOHEADER de Windows, para poner una imagen en el portapapeles."""
-
-    _fields_ = [
-        ("biSize", ctypes.c_uint32),
-        ("biWidth", ctypes.c_int32),
-        ("biHeight", ctypes.c_int32),
-        ("biPlanes", ctypes.c_uint16),
-        ("biBitCount", ctypes.c_uint16),
-        ("biCompression", ctypes.c_uint32),
-        ("biSizeImage", ctypes.c_uint32),
-        ("biXPelsPerMeter", ctypes.c_int32),
-        ("biYPelsPerMeter", ctypes.c_int32),
-        ("biClrUsed", ctypes.c_uint32),
-        ("biClrImportant", ctypes.c_uint32),
-    ]
-
-
-CF_DIB = 8          # formato de imagen del portapapeles de Windows
-GMEM_MOVEABLE = 0x0002
-
-
-def copiar_foto(ruta, lado=1600):
-    """Pone una foto en el portapapeles de Windows como imagen.
-
-    Devuelve True si Windows la aceptó. Se achica a «lado» píxeles para que
-    el chat de la IA la reciba rápido.
-    """
-    with Image.open(ruta) as original:
-        imagen = ImageOps.exif_transpose(original).convert("RGB")
-        imagen.thumbnail((lado, lado), Image.Resampling.LANCZOS)
-    ancho, alto = imagen.size
-    pixeles = imagen.tobytes("raw", "BGRX")
-
-    cabecera = _CabeceraBitmap()
-    cabecera.biSize = ctypes.sizeof(_CabeceraBitmap)
-    cabecera.biWidth = ancho
-    cabecera.biHeight = -alto      # negativo: la primera fila es la de arriba
-    cabecera.biPlanes = 1
-    cabecera.biBitCount = 32
-    cabecera.biCompression = 0     # sin comprimir
-    cabecera.biSizeImage = len(pixeles)
-    bloque = bytes(cabecera) + pixeles
-
-    user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
-    kernel32.GlobalAlloc.restype = ctypes.c_void_p
-    kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
-    kernel32.GlobalLock.restype = ctypes.c_void_p
-    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
-    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
-    kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
-    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
-    user32.SetClipboardData.restype = ctypes.c_void_p
-    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
-
-    abierto = False
-    for _intento in range(6):
-        if user32.OpenClipboard(None):
-            abierto = True
-            break
-        time.sleep(0.08)
-    if not abierto:
-        return False
-    try:
-        user32.EmptyClipboard()
-        manejador = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(bloque))
-        if not manejador:
-            return False
-        puntero = kernel32.GlobalLock(manejador)
-        if not puntero:
-            kernel32.GlobalFree(manejador)
-            return False
-        ctypes.memmove(puntero, bloque, len(bloque))
-        kernel32.GlobalUnlock(manejador)
-        if not user32.SetClipboardData(CF_DIB, manejador):
-            kernel32.GlobalFree(manejador)
-            return False
-    finally:
-        user32.CloseClipboard()
-    return True
 
 
 def leer_lineas(archivo):
@@ -677,6 +634,10 @@ ERRORES_BLOQUEO = (
     RateLimitError,
     getattr(errores_ig, "ClientThrottledError", RateLimitError),
 )
+# El cliente de Instagram lanza su propio error cuando no hay conexion.
+_ERROR_CONEXION_IG = () if "ClientConnectionError" not in dir(errores_ig) else (
+    errores_ig.ClientConnectionError,
+)
 
 
 def mensaje_claro(error):
@@ -696,6 +657,11 @@ def mensaje_claro(error):
         return "Instagram blocked the account for a few minutes. Wait and try again."
     if isinstance(error, RateLimitError):
         return "Too many requests to Instagram. Wait a while."
+    if isinstance(error, ERRORES_RED + _ERROR_CONEXION_IG):
+        return (
+            "No connection to Instagram. Check the internet and try again. "
+            "Instagram can also block the request for a while."
+        )
     return str(error)
 
 
@@ -719,6 +685,17 @@ def imagen_logo(alto):
         return None
     ancho = max(1, round(logo.width * alto / logo.height))
     return logo.resize((ancho, alto), Image.Resampling.LANCZOS)
+
+
+def imagen_marca(alto):
+    """El dibujo del logo (cámara y globo), sin la palabra, al alto pedido."""
+    try:
+        with Image.open(ruta_recurso(LOGO_MARCA)) as original:
+            marca = original.convert("RGBA")
+    except (OSError, UnidentifiedImageError):
+        return None
+    ancho = max(1, round(marca.width * alto / marca.height))
+    return marca.resize((ancho, alto), Image.Resampling.LANCZOS)
 
 
 def icono_fijo():
@@ -753,6 +730,7 @@ class App:
         self.tope_dia = MAX_POSTS_DIA
         self.textos_guardados = []
         self._ventana_textos = None
+        self._ventana_caption = None
         self._ventana_textos_fotos = None
         self.avisadas = set()
         self.rechazadas = 0
@@ -771,9 +749,16 @@ class App:
         self.var_opacidad = tk.DoubleVar(value=0.85)
         self.var_pausa = tk.IntVar(value=5)
         self.var_reintentar = tk.BooleanVar(value=True)
-        self.var_sitio_ia = tk.StringVar(value="ChatGPT")
-        self.var_idioma_ia = tk.StringVar(value="Spanish")
+        self.var_motor_caption = tk.StringVar(value="Auto")
+        self.var_idioma_caption = tk.StringVar(value="English")
+        self.var_tono_caption = tk.StringVar(value="Artistic")
+        self.var_cantidades_ia = tk.StringVar(value="1")
+        self.var_etiquetas_ia = tk.StringVar(value="12")
+        self.transformaciones = {}
         self.var_hashtags = tk.BooleanVar(value=False)
+        self.var_texto_ia = tk.BooleanVar(value=False)
+        self._ia_lote_hilo = None
+        self._ia_lote_parar = threading.Event()
         self.hashtags_puestos = []
         self.var_tope = tk.StringVar(value=str(MAX_POSTS_DIA))
         self.hashtags = list(HASHTAGS_FOTOGRAFIA)
@@ -783,8 +768,9 @@ class App:
         self._ventana_hashtags = None
         self._ventana_revision = None
         self.detener = threading.Event()
+        self._transporte_simple = False
 
-        raiz.title("Snaply")
+        raiz.title("SnaplyAI")
         raiz.geometry("1200x990")
         raiz.minsize(1150, 700)
         try:
@@ -957,6 +943,10 @@ class App:
             row=1, column=0, sticky="ew", pady=(6, 12)
         )
         barra_titulo_oscuro(ventana)
+        try:
+            ventana.iconbitmap(default=str(ruta_icono()))
+        except tk.TclError:
+            pass
         return ventana, marco
 
     def _menu_de_texto(self, area, al_cambiar=None):
@@ -1008,14 +998,16 @@ class App:
         cabecera = tk.Frame(marco, bg=FONDO)
         cabecera.pack(fill="x")
         self._logo = None
-        alto_logo = imagen_logo(56)
+        alto_logo = imagen_marca(54)
         if alto_logo is not None:
             self._logo = ImageTk.PhotoImage(alto_logo)
             tk.Label(cabecera, image=self._logo, bg=FONDO).pack(
-                side="left", padx=(0, 14)
+                side="left", padx=(0, 12)
             )
-        tk.Label(cabecera, text="Publish to Instagram", bg=FONDO, fg=TEXTO,
+        tk.Label(cabecera, text="SnaplyAI", bg=FONDO, fg=TEXTO,
                  font=(FUENTE, 17, "bold")).pack(side="left")
+        tk.Label(cabecera, text="Publish to Instagram", bg=FONDO, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left", padx=(12, 0))
         self.etiqueta_version = tk.Label(
             cabecera, text=f"v{VERSION}", bg=FONDO, fg=TEXTO_SUAVE,
             font=(FUENTE, 9),
@@ -1041,7 +1033,6 @@ class App:
 
         self.raiz.bind("<Control-p>", lambda _e: self.publicar())
         self.raiz.bind("<Control-o>", lambda _e: self.agregar_fotos())
-        self.raiz.bind("<Control-c>", self._atajo_copiar)
         self.raiz.bind("<Delete>", self._atajo_quitar)
 
         self.etiqueta_estado = tk.Label(
@@ -1170,25 +1161,63 @@ class App:
         ttk.Button(
             fila_ia, text="Edit hashtags", command=self.editar_hashtags
         ).pack(side="left", padx=(10, 0))
-        ttk.Button(
-            fila_ia, text="AI text ideas", command=self.ideas_con_ia
-        ).pack(side="left", padx=(10, 0))
-        self.combo_sitio_ia = ttk.Combobox(
-            fila_ia, textvariable=self.var_sitio_ia, state="readonly",
-            width=9, values=list(SITIOS_IA),
-        )
-        self.combo_sitio_ia.pack(side="left", padx=(10, 0))
-        tk.Label(fila_ia, text="Text in", bg=TARJETA, fg=TEXTO_SUAVE,
+        fila_ajustes_ia = tk.Frame(texto, bg=TARJETA)
+        fila_ajustes_ia.pack(fill="x", pady=(7, 0))
+        tk.Label(fila_ajustes_ia, text="AI", bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 8, "bold")).pack(side="left")
+        ttk.Combobox(
+            fila_ajustes_ia, textvariable=self.var_motor_caption,
+            state="readonly", width=9, values=list(MOTORES_CAPTION),
+        ).pack(side="left", padx=(6, 0))
+        tk.Label(fila_ajustes_ia, text="Text in", bg=TARJETA, fg=TEXTO_SUAVE,
                  font=(FUENTE, 8)).pack(side="left", padx=(10, 0))
         ttk.Combobox(
-            fila_ia, textvariable=self.var_idioma_ia, state="readonly",
-            width=9, values=list(IDIOMAS_IA),
+            fila_ajustes_ia, textvariable=self.var_idioma_caption,
+            state="readonly", width=8, values=list(IDIOMAS_CAPTION),
+        ).pack(side="left", padx=(6, 0))
+        tk.Label(fila_ajustes_ia, text="Tone", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left", padx=(10, 0))
+        ttk.Combobox(
+            fila_ajustes_ia, textvariable=self.var_tono_caption,
+            state="readonly", width=12, values=list(TONOS_CAPTION),
+        ).pack(side="left", padx=(6, 0))
+        tk.Label(fila_ajustes_ia, text="Captions", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left", padx=(10, 0))
+        ttk.Spinbox(
+            fila_ajustes_ia, from_=1, to=5, width=3,
+            textvariable=self.var_cantidades_ia, style="Pausa.TSpinbox",
+        ).pack(side="left", padx=(6, 0))
+        tk.Label(fila_ajustes_ia, text="Hashtags", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left", padx=(10, 0))
+        ttk.Spinbox(
+            fila_ajustes_ia, from_=5, to=30, width=3,
+            textvariable=self.var_etiquetas_ia, style="Pausa.TSpinbox",
         ).pack(side="left", padx=(6, 0))
         self.etiqueta_contador = tk.Label(
             fila_ia, text=f"0 / {MAX_TEXTO}", bg=TARJETA, fg=TEXTO_SUAVE,
             font=(FUENTE, 8),
         )
         self.etiqueta_contador.pack(side="right", padx=(8, 8))
+
+        # Texto con IA para cada foto, en lote.
+        fila_texto_ia = tk.Frame(texto, bg=TARJETA)
+        fila_texto_ia.pack(fill="x", pady=(7, 0))
+        casilla_ia = self._casilla(
+            fila_texto_ia, "AI text for each photo", self.var_texto_ia
+        )
+        casilla_ia.configure(command=self._cambiar_texto_ia)
+        casilla_ia.pack(side="left")
+        self.boton_ia_lote = ttk.Button(
+            fila_texto_ia, text="Write all with AI", command=self.escribir_ia_lote
+        )
+        self.boton_ia_lote.pack(side="left", padx=(10, 0))
+        self.etiqueta_ia_lote = tk.Label(
+            fila_texto_ia, text="Ready for «One photo per post». Press once for all.",
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 8), anchor="w",
+            justify="left", wraplength=430,
+        )
+        self.etiqueta_ia_lote.pack(side="left", padx=(10, 0))
+
         cabecera_texto = tk.Frame(tarjeta_texto, bg=TARJETA)
         cabecera_texto.place(relx=1.0, x=-16, y=7, anchor="ne")
 
@@ -1210,6 +1239,9 @@ class App:
         boton_cabecera(
             cabecera_texto, "Text for each photo", self.abrir_textos_fotos,
             TEXTO_SUAVE,
+        ).pack(side="right", padx=(0, 6))
+        boton_cabecera(
+            cabecera_texto, "AI caption options", self.abrir_caption, ACENTO_CLARO
         ).pack(side="right", padx=(0, 6))
 
         # --- Borde y firma ---
@@ -1320,9 +1352,22 @@ class App:
             font=(FUENTE, 8), anchor="w", justify="left",
         )
         self.etiqueta_vista.pack(fill="x", pady=(8, 0))
-        ttk.Button(
-            vista, text="Copy photo", command=self.copiar_foto
-        ).pack(fill="x", pady=(8, 0))
+        fila_giro = tk.Frame(vista, bg=TARJETA)
+        fila_giro.pack(fill="x", pady=(8, 0))
+        tk.Label(fila_giro, text="Rotate", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left")
+        ttk.Button(fila_giro, text="Left", width=6,
+                   command=lambda: self.girar_foto(-90)).pack(
+            side="left", padx=(6, 0)
+        )
+        ttk.Button(fila_giro, text="Right", width=6,
+                   command=lambda: self.girar_foto(90)).pack(
+            side="left", padx=(4, 0)
+        )
+        ttk.Button(fila_giro, text="Flip", width=6,
+                   command=self.voltear_foto).pack(side="left", padx=(10, 0))
+        ttk.Button(fila_giro, text="Reset", width=6,
+                   command=self.enderezar_foto).pack(side="left", padx=(4, 0))
 
         # --- Destino y acción, pegado al borde inferior ---
         tarjeta_publicar, accion = self._tarjeta(derecha, "PUBLISH")
@@ -1436,12 +1481,6 @@ class App:
             foco, (tk.Text, tk.Entry, ttk.Entry, ttk.Spinbox, ttk.Combobox)
         )
 
-    def _atajo_copiar(self, _evento=None):
-        if self._campo_de_texto():
-            return None
-        self.copiar_foto()
-        return "break"
-
     def _atajo_quitar(self, _evento=None):
         if self._campo_de_texto():
             return None
@@ -1503,6 +1542,7 @@ class App:
         if letra in FUENTES_DISPONIBLES:
             self.var_letra.set(letra)
         self.var_hashtags.set(bool(ajustes.get("hashtags", False)))
+        self.var_texto_ia.set(bool(ajustes.get("texto_ia", False)))
         try:
             tope = int(ajustes.get("max_posts_dia", MAX_POSTS_DIA))
         except (TypeError, ValueError):
@@ -1525,10 +1565,12 @@ class App:
             self.hashtags_turno = max(0, int(ajustes.get("hashtags_turno", 0)))
         except (TypeError, ValueError):
             self.hashtags_turno = 0
-        sitio = str(ajustes.get("sitio_ia", "ChatGPT"))
-        self.var_sitio_ia.set(sitio if sitio in SITIOS_IA else "ChatGPT")
-        idioma = str(ajustes.get("idioma_ia", "Spanish"))
-        self.var_idioma_ia.set(idioma if idioma in IDIOMAS_IA else "Spanish")
+        motor = motor_caption()
+        if motor is not None:
+            try:
+                self._poner_controles_ia(motor["cargar"]())
+            except Exception:  # noqa: BLE001 - quedan los de reserva
+                pass
         try:
             guardada = float(ajustes.get("firma_opacidad", 0.85))
             self.var_opacidad.set(min(max(guardada, 0.2), 1.0))
@@ -1642,13 +1684,12 @@ class App:
             "reintentar": self.var_reintentar.get(),
             "vigilar": self.var_vigilar.get(),
             "hashtags": self.var_hashtags.get(),
+            "texto_ia": self.var_texto_ia.get(),
             "max_posts_dia": self._tope_caja(),
             "hashtags_lista": list(self.hashtags),
             "hashtags_nombre": self.nombre_hashtag,
             "hashtags_por_post": self.hashtags_por_post,
             "hashtags_turno": self.hashtags_turno,
-            "sitio_ia": self.var_sitio_ia.get(),
-            "idioma_ia": self.var_idioma_ia.get(),
             "subcarpetas": self.var_subcarpetas.get(),
             "carpeta": self.var_carpeta.get(),
             "ventana": self._ventana_actual(),
@@ -1668,6 +1709,10 @@ class App:
             "texto": self._texto(),
             "fotos": list(self.fotos),
             "textos_fotos": dict(self.textos_fotos),
+            "transformaciones": {
+                ruta: dict(datos)
+                for ruta, datos in self.transformaciones.items()
+            },
         }
         try:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1692,6 +1737,15 @@ class App:
         self.textos_fotos = {
             ruta: str(textos[ruta]) for ruta in self.fotos if textos.get(ruta)
         }
+        giros = borrador.get("transformaciones", {})
+        if isinstance(giros, dict):
+            for ruta in self.fotos:
+                datos = giros.get(ruta)
+                if isinstance(datos, dict):
+                    self.transformaciones[ruta] = {
+                        "giro": int(datos.get("giro", 0)) % 360,
+                        "voltear": bool(datos.get("voltear", False)),
+                    }
         texto = str(borrador.get("texto", "")).strip()
         if texto:
             self._poner_texto(texto)
@@ -2027,70 +2081,142 @@ class App:
         self._poner_texto(texto)
         self.escribir("Photo hashtags removed from the text.")
 
-    # ---------------------------------------------------------------- ideas IA
-    def ideas_con_ia(self):
-        """Abre un sitio de IA con el pedido de texto en el portapapeles."""
-        sitio = self.var_sitio_ia.get()
-        base, acepta = SITIOS_IA.get(sitio, SITIOS_IA["ChatGPT"])
-        pedido = self._prompt_ideas()
-        url = base
-        if acepta:
-            con_texto = base + "?q=" + quote(pedido)
-            if len(con_texto) <= 1900:
-                url = con_texto
-        try:
-            self.raiz.clipboard_clear()
-            self.raiz.clipboard_append(pedido)
-        except tk.TclError:
-            pass
-        abierto = True
-        try:
-            abierto = webbrowser.open(url)
-        except Exception:  # noqa: BLE001 - sin navegador la app sigue
-            abierto = False
-        if not abierto:
-            self.escribir(f"The browser did not open. Open {sitio} yourself.")
-        self.escribir(
-            f"{sitio}: the request is in the clipboard. Paste it with Ctrl+V, "
-            "add the photo, and copy the answer into the text box."
-        )
-        self.estado(
-            "Paste the request in the AI chat and add the photo.", "#555"
-        )
-
-    def _prompt_ideas(self):
-        """Escribe el pedido que se manda al sitio de IA."""
+    # --------------------------------------------------------------- SnaplyAI
+    def foto_caption(self):
+        """La foto elegida en la lista, o la primera, o ""."""
+        if not self.fotos:
+            return ""
         seleccion = self.lista.curselection()
-        ruta = ""
-        if self.fotos:
-            ruta = self.fotos[seleccion[0]] if seleccion else self.fotos[0]
-        actual = self._texto()
-        if self.var_idioma_ia.get() == "English":
-            lineas = [
-                "You are an expert in Instagram. Look at the photo I will add "
-                "and give me:",
-                "1) a caption of two or three lines with one or two emojis,",
-                "2) 20 viral hashtags: 8 broad and 12 specific, with no repeats.",
-                "Answer with the caption and the hashtags only, ready to copy.",
-            ]
-            if ruta:
-                lineas.append(f"My photo is called {Path(ruta).name}.")
-            if actual:
-                lineas.append(f"Keep the idea of this text: {actual}")
-        else:
-            lineas = [
-                "Eres experto en Instagram. Mira la foto que voy a adjuntar y "
-                "dame:",
-                "1) un texto de dos o tres líneas con uno o dos emojis,",
-                "2) 20 hashtags virales: 8 generales y 12 concretos, sin repetir.",
-                "Responde solo con el texto y los hashtags, listo para copiar.",
-            ]
-            if ruta:
-                lineas.append(f"Mi foto se llama {Path(ruta).name}.")
-            if actual:
-                lineas.append(f"Mantén la idea de este texto: {actual}")
-        return "\n".join(lineas)
+        return self.fotos[seleccion[0]] if seleccion else self.fotos[0]
 
+    def abrir_caption(self):
+        """Ventana de SnaplyAI: los textos y los ajustes del motor."""
+        self._leer_ia()
+        import caption_window
+
+        caption_window.abrir_ventana(self)
+
+    def _poner_controles_ia(self, ajustes):
+        """Pasa los ajustes del motor a los controles de la ventana."""
+        for variable, mapa, valor in (
+            (self.var_motor_caption, MOTORES_CAPTION, ajustes.engine),
+            (self.var_idioma_caption, IDIOMAS_CAPTION, ajustes.language),
+            (self.var_tono_caption, TONOS_CAPTION, ajustes.tone),
+        ):
+            for etiqueta, codigo in mapa.items():
+                if codigo == valor:
+                    variable.set(etiqueta)
+                    break
+        self.var_cantidades_ia.set(str(ajustes.caption_count))
+        self.var_etiquetas_ia.set(str(ajustes.hashtag_count))
+
+    def _leer_ia(self):
+        """Guarda los controles de IA y devuelve el motor con sus ajustes."""
+        motor = motor_caption()
+        if motor is None:
+            return None
+        ajustes = motor["cargar"]()
+        ajustes.engine = MOTORES_CAPTION.get(self.var_motor_caption.get(), "auto")
+        ajustes.language = IDIOMAS_CAPTION.get(self.var_idioma_caption.get(), "en")
+        ajustes.tone = TONOS_CAPTION.get(self.var_tono_caption.get(), "artistic")
+        try:
+            ajustes.caption_count = max(
+                1, min(5, int(self.var_cantidades_ia.get()))
+            )
+        except (TypeError, ValueError):
+            pass
+        try:
+            ajustes.hashtag_count = max(
+                5, min(30, int(self.var_etiquetas_ia.get()))
+            )
+        except (TypeError, ValueError):
+            pass
+        motor["guardar"](ajustes)
+        return motor, ajustes
+
+    def _cambiar_texto_ia(self):
+        """Dice lo que hace la opción del texto con IA."""
+        if self.var_texto_ia.get():
+            self.escribir(
+                "AI text for each photo: on. Each photo gets its own text, "
+                "for «One photo per post»."
+            )
+            self.estado("AI text for each photo is on.", CIAN)
+        else:
+            self.escribir(
+                "AI text for each photo: off. The app uses the text of the "
+                "main box."
+            )
+
+    def escribir_ia_lote(self):
+        """Escribe el texto con IA de cada foto, una foto detrás de otra."""
+        if self._ia_lote_hilo is not None and self._ia_lote_hilo.is_alive():
+            self._ia_lote_parar.set()
+            self.boton_ia_lote.configure(text="Stopping…", state="disabled")
+            self.etiqueta_ia_lote.configure(text="Stopping after this photo.")
+            return
+        if not self.fotos:
+            messagebox.showinfo("No photos", "Add photos first.")
+            return
+        motor_ajustes = self._leer_ia()
+        if motor_ajustes is None:
+            messagebox.showerror(
+                "SnaplyAI",
+                "The caption engine did not start. The folder «captionai» is "
+                "missing or broken.",
+            )
+            return
+        motor, ajustes = motor_ajustes
+        servicio = motor["servicio"].CaptionService(
+            ajustes, motor["HistoryStore"]()
+        )
+        fotos = list(self.fotos)
+        self._ia_lote_parar.clear()
+        self.var_texto_ia.set(True)
+        self._guardar_ajustes()
+        self.boton_ia_lote.configure(text="Stop AI text")
+        self.etiqueta_ia_lote.configure(text="Writing. Keep the app open.")
+        self.estado(f"AI text: 0 of {len(fotos)}.", "#555")
+        self.escribir(
+            f"SnaplyAI: writing the text of {len(fotos)} photo(s), one by one."
+        )
+
+        def trabajo():
+            hechos = 0
+            fallidas = 0
+            primera = ""
+            for numero, ruta in enumerate(fotos, start=1):
+                if self._ia_lote_parar.is_set():
+                    break
+                self.cola.put((
+                    "avance",
+                    f"AI text {numero} of {len(fotos)}: {Path(ruta).name}",
+                ))
+                try:
+                    generado = servicio.generate(ruta, save=True)
+                    texto = generado.captions[0].strip() if generado.captions else ""
+                    etiquetas = generado.hashtag_line.strip()
+                    if texto and etiquetas:
+                        texto = f"{texto}\n\n{etiquetas}"
+                    texto = texto[:MAX_TEXTO]
+                except Exception as error:  # noqa: BLE001 - se apunta en el registro
+                    texto = ""
+                    self.cola.put((
+                        "log", f"SnaplyAI: {Path(ruta).name}: {error}",
+                    ))
+                if texto:
+                    self.textos_fotos[ruta] = texto
+                    hechos += 1
+                    if not primera:
+                        primera = texto
+                else:
+                    fallidas += 1
+            self.cola.put(("ia_lote", (hechos, fallidas, len(fotos), primera)))
+
+        self._ia_lote_hilo = threading.Thread(target=trabajo, daemon=True)
+        self._ia_lote_hilo.start()
+
+    # ---------------------------------------------------------------- ideas IA
     def _poner_ocupado(self, ocupado, mensaje=""):
         self.ocupado = ocupado
         if ocupado:
@@ -2124,6 +2250,10 @@ class App:
             self.cola.put(("dos_pasos", None))
         except Exception as error:  # noqa: BLE001 - se informa al usuario
             self.cola.put(("log", "ERROR: " + mensaje_claro(error)))
+            # El tipo del error ayuda a saber qué falló.
+            self.cola.put((
+                "log", f"DETAIL: {type(error).__name__}: {error}"
+            ))
             self.cola.put(("error", mensaje_claro(error)))
             self.cola.put(("detalle", traceback.format_exc()))
         finally:
@@ -2610,7 +2740,8 @@ class App:
             self._fila_vista = indice
         self.raiz.after_idle(self._mostrar_vista)
 
-    def _mostrar_vista(self, _evento=None):
+    def _indice_vista(self):
+        """La fila de la foto del preview, o None."""
         seleccion = self.lista.curselection()
         indice = self._fila_vista if self._fila_vista in seleccion else None
         if indice is None and seleccion:
@@ -2618,14 +2749,78 @@ class App:
         if indice is None and self.fotos:
             indice = 0
         if indice is None or indice >= len(self.fotos):
+            return None
+        return indice
+
+    def _transformacion(self, ruta):
+        """El giro y el espejo que tiene esta foto."""
+        datos = self.transformaciones.get(ruta) or {}
+        return {
+            "giro": int(datos.get("giro", 0)) % 360,
+            "voltear": bool(datos.get("voltear", False)),
+        }
+
+    def gira_la_foto(self):
+        """El botón actúa sobre la foto del preview."""
+        indice = self._indice_vista()
+        if indice is None:
+            messagebox.showinfo("No photo", "Choose a photo in the list first.")
+            return None
+        return self.fotos[indice]
+
+    def girar_foto(self, grados):
+        """Gira la foto del preview a la izquierda o a la derecha."""
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            return
+        estado = self._transformacion(ruta)
+        estado["giro"] = (estado["giro"] + int(grados)) % 360
+        self.transformaciones[ruta] = estado
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(f"{Path(ruta).name}: rotated to {estado['giro']}°.")
+
+    def voltear_foto(self):
+        """Pone la foto del preview al revés, como un espejo."""
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            return
+        estado = self._transformacion(ruta)
+        estado["voltear"] = not estado["voltear"]
+        self.transformaciones[ruta] = estado
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(
+            f"{Path(ruta).name}: "
+            + ("flipped, like a mirror." if estado["voltear"] else "not flipped.")
+        )
+
+    def enderezar_foto(self):
+        """Quita el giro y el espejo de la foto del preview."""
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            return
+        self.transformaciones[ruta] = {"giro": 0, "voltear": False}
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(f"{Path(ruta).name}: back to the original.")
+
+    def _mostrar_vista(self, _evento=None):
+        seleccion = self.lista.curselection()
+        indice = self._indice_vista()
+        if indice is None:
             self.lienzo_vista.configure(image="", text="Choose a photo\nto see it here")
             self.caja_vista.configure(height=VISTA_ALTO)
             self.etiqueta_vista.configure(text="No photo")
             self._foto_vista = None
             return
+        ruta = self.fotos[indice]
+        giro_y_espejo = self._transformacion(ruta)
         try:
-            with Image.open(self.fotos[indice]) as original:
-                imagen = ajustar_imagen(original, self.var_borde.get())
+            with Image.open(ruta) as original:
+                imagen = ajustar_imagen(
+                    original, self.var_borde.get(), **giro_y_espejo
+                )
             ancho, alto = imagen.size
             imagen.thumbnail((VISTA_ANCHO, VISTA_ALTO_MAX), Image.Resampling.LANCZOS)
             if self.var_firma.get():
@@ -2639,17 +2834,23 @@ class App:
                 height=max(120, min(VISTA_ALTO_MAX, imagen.height + 2))
             )
             marcadas = len(seleccion)
+            notas = []
+            if giro_y_espejo["giro"]:
+                notas.append(f"rotated {giro_y_espejo['giro']}°")
+            if giro_y_espejo["voltear"]:
+                notas.append("flipped")
             self.etiqueta_vista.configure(
                 text=(
                     f"Photo {indice + 1} of {len(self.fotos)}  ·  "
-                    f"{Path(self.fotos[indice]).name}  ·  {ancho} × {alto} px"
+                    f"{Path(ruta).name}  ·  {ancho} × {alto} px"
+                    + ("  ·  " + ", ".join(notas) if notas else "")
                     + (f"  ·  {marcadas} marked" if marcadas > 1 else "")
                 )
             )
         except (OSError, UnidentifiedImageError) as error:
             self.lienzo_vista.configure(image="", text="Could not open")
             self.etiqueta_vista.configure(text="Could not open the photo")
-            self.escribir(f"Could not show {Path(self.fotos[indice]).name}: {error}")
+            self.escribir(f"Could not show {Path(ruta).name}: {error}")
 
     def abrir_textos(self):
         """Ventana con los textos guardados."""
@@ -2868,31 +3069,6 @@ class App:
         )
         barra_titulo_oscuro(ventana)
 
-    def copiar_foto(self):
-        """Pone la foto elegida en el portapapeles, para pegarla en un chat."""
-        seleccion = self.lista.curselection()
-        if not seleccion:
-            messagebox.showinfo(
-                "No photo", "Choose a photo in the list and press again."
-            )
-            return
-        ruta = self.fotos[seleccion[0]]
-        try:
-            correcto = copiar_foto(ruta)
-        except (OSError, UnidentifiedImageError, ValueError) as error:
-            self.escribir(f"Could not copy {Path(ruta).name}: {error}")
-            self.estado("The photo could not be copied.", "#a33")
-            return
-        if correcto:
-            self.escribir(
-                f"{Path(ruta).name} is in the clipboard. Paste it in the AI "
-                "chat with Ctrl+V."
-            )
-            self.estado("Photo copied. Paste it with Ctrl+V.", "#2a7")
-        else:
-            self.escribir("Windows did not let the app use the clipboard.")
-            self.estado("The photo could not be copied.", "#a33")
-
     # ----------------------------------------------------------------- cuenta
     def _nuevo_cliente(self):
         cliente = Client()
@@ -2902,6 +3078,16 @@ class App:
                 cliente.load_settings(SESSION_FILE)
             except Exception as error:  # noqa: BLE001 - sesión dañada
                 self._avisar("log", f"Warning: the saved session could not be read ({error}).")
+        if self._transporte_simple:
+            # El transporte con curl de instagrapi falla en algunos equipos
+            # dentro de la app compilada. El simple usa requests.
+            cliente.private_transport = "requests"
+            cliente.settings["private_transport"] = "requests"
+            cliente.settings["public_transport"] = "requests"
+            try:
+                cliente._configure_private_session_retry("requests")
+            except Exception:  # noqa: BLE001 - sigue con el de reserva
+                pass
         return cliente
 
     def conectar(self, codigo=""):
@@ -2919,6 +3105,16 @@ class App:
         self._en_hilo(lambda: self._tarea_conectar(usuario, clave, codigo))
 
     def _tarea_conectar(self, usuario, clave, codigo):
+        try:
+            self._conectar_con(usuario, clave, codigo)
+        except _ERROR_CONEXION_IG as error:
+            if self._transporte_simple:
+                raise error
+            self._transporte_simple = True
+            self._avisar("log", "Retrying the connection the simple way...")
+            self._conectar_con(usuario, clave, codigo)
+
+    def _conectar_con(self, usuario, clave, codigo):
         cliente = self._nuevo_cliente()
         nombre = usuario
         if usuario and clave:
@@ -3202,7 +3398,10 @@ class App:
             for ruta in fotos:
                 self._avisar("log", f"Preparing {Path(ruta).name}...")
                 listas.append(
-                    preparar_foto(ruta, carpeta, borde, firma, posicion, estilo)
+                    preparar_foto(
+                        ruta, carpeta, borde, firma, posicion, estilo,
+                        **self._transformacion(ruta),
+                    )
                 )
 
             if destino == "historia":
@@ -3270,7 +3469,8 @@ class App:
             antes = time.time()
             try:
                 archivo = preparar_foto(
-                    ruta, carpeta, borde, firma, posicion, estilo
+                    ruta, carpeta, borde, firma, posicion, estilo,
+                    **self._transformacion(ruta),
                 )
                 self._avisar("log", f"Posting {nombre}...")
                 resultado = self._intentar(
@@ -3358,7 +3558,8 @@ class App:
                     self._avisar("log", f"Preparing {Path(ruta).name}...")
                     archivos.append(
                         preparar_foto(
-                            ruta, carpeta, borde, firma, posicion, estilo
+                            ruta, carpeta, borde, firma, posicion, estilo,
+                            **self._transformacion(ruta),
                         )
                     )
                 self._avisar(
@@ -3669,9 +3870,27 @@ class App:
             self.estado(dato, "#555")
         elif tipo == "estado":
             self.estado(dato, "#555")
+        elif tipo == "ia_lote":
+            hechos, fallidas, total, primera = dato
+            self.boton_ia_lote.configure(
+                text="Write all with AI", state="normal"
+            )
+            self.etiqueta_ia_lote.configure(
+                text="Ready for «One photo per post». Press once for all."
+            )
+            aviso = f"{hechos} of {total} photo(s) have a text."
+            if fallidas:
+                aviso += f" {fallidas} failed."
+            self.escribir(f"SnaplyAI: {aviso}")
+            self.estado(aviso, "#2a7" if hechos else "#a33")
+            if hechos and self.var_destino.get() != "separadas" and not self._texto():
+                self._poner_texto(primera)
+                self.escribir(
+                    "The first caption is in the main box, for the carousel."
+                )
         elif tipo == "version":
             nombre, enlace = dato
-            self.escribir(f"Snaply {nombre} is available: {enlace}")
+            self.escribir(f"SnaplyAI {nombre} is available: {enlace}")
             try:
                 self.etiqueta_version.configure(
                     text=f"v{VERSION}  \u2192  {nombre}", fg=ACENTO
@@ -3754,7 +3973,7 @@ class App:
             try:
                 winreg.SetValueEx(
                     clave, "DisplayName", 0, winreg.REG_EXPAND_SZ,
-                    "Snaply",
+                    "SnaplyAI",
                 )
                 icono = icono_fijo()
                 if icono.exists():
@@ -3875,7 +4094,7 @@ def tomar_turno():
             ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p
         ]
         kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-        candado = kernel32.CreateMutexW(None, 1, "Local\\Snaply")
+        candado = kernel32.CreateMutexW(None, 1, "Local\\SnaplyAI")
         error = ctypes.get_last_error()
     except (OSError, AttributeError):
         return True
