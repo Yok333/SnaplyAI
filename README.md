@@ -9,7 +9,7 @@ Publish photos to Instagram from Windows, with a white border and your signature
 <p align="center"><i>The SnaplyAI window: your photos, the preview with the white border
 and the signature, the text of the post, and the publish options.</i></p>
 
-Current version: **2.1**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
+Current version: **2.2**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
 version at the top of the window, and tells you when a newer one is on GitHub.
 
 ## Download and install

@@ -3,6 +3,14 @@
 What changed in each version of SnaplyAI. The app shows its version at the top
 of the window.
 
+## 2.2 — 2026-12-12
+
+- The local AI works again in the version from GitHub: `llama-server.exe` was
+  missing from the package, so the window said "the server is not in this
+  copy". It is in the package now.
+- The download and the new-version notice point to this repository.
+- New screenshot of the window, with the GPS box and the signature in Small.
+
 ## 2.1 — 2026-12-12
 
 - New icon: the camera and the paper plane on a rounded square. The shortcut
