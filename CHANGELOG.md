@@ -3,6 +3,38 @@
 What changed in each version of SnaplyAI. The app shows its version at the top
 of the window.
 
+## 2.3 — 2026-12-21
+
+- New "Auto post" in the PUBLISH block: tick the days of the week and an
+  hour. On each of those days the app posts one photo from the watched
+  folder, with the text, the border, the signature and the hashtags of the
+  panel. It posts at most one photo per day and never twice on the same
+  day.
+- Open window comes back: opening SnaplyAI again brings the open window to
+  the front, also when it is minimized or in the tray. No more "already
+  open" message.
+- The tray does not hide the window if its icon cannot be added.
+- The window size and position are saved only when they are real; a hidden
+  or minimized window no longer saves 1x1.
+- Failure notice: when a post of a batch or the auto post does not go out (no
+  internet, session expired), SnaplyAI shows a Windows notification and a red
+  bar in the window, with the reason, "Retry failed" and "Dismiss". The
+  failed auto post stays marked when you open the app again.
+- Update from the app: when GitHub has a newer version, an "Update to X"
+  button next to the version downloads the installer, shows the progress,
+  installs the new version and opens it again. The installer accepts
+  "--update" to do this without a window.
+- Pause in "day(s)": one photo per post each day, one carousel each day, or
+  one story each day, at the hour you choose. The rest waits for the next
+  day. Works with the photos of the list.
+- New "Add folder" button, next to "Add photos": it puts every photo of a
+  folder in the list.
+- The tray, next to the clock: when you press the X, the app asks if it
+  closes completely or keeps running in the background, with the auto post
+  and the folder watch. Click the tray icon to open the window again, or
+  right-click it to exit. The box "Minimize to the tray", under the top
+  buttons, sends the app to the tray when you minimize the window.
+
 ## 2.2 — 2026-12-12
 
 - The local AI works again in the version from GitHub: `llama-server.exe` was

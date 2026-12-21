@@ -11,6 +11,7 @@ import io
 import json
 import os
 import queue
+import random
 import re
 import shutil
 import subprocess
@@ -20,7 +21,7 @@ import time
 import threading
 import traceback
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import tkinter as tk
@@ -47,6 +48,11 @@ except Exception:  # noqa: BLE001 - sin la libreria, el HEIC se rechaza como ant
     HEIF_DISPONIBLE = False
 
 import requests
+
+try:  # Icono en la bandeja del sistema, junto al reloj
+    import pystray
+except Exception:  # noqa: BLE001 - sin la libreria, la app funciona igual
+    pystray = None
 
 from instagrapi import Client
 from instagrapi import exceptions as errores_ig
@@ -87,6 +93,8 @@ TEXTOS_FILE = DATA_DIR / "textos.json"
 ACTIVIDAD_FILE = DATA_DIR / "actividad.txt"
 ENTRADA_FILE = DATA_DIR / "entrada.txt"
 MAX_POSTS_DIA = 20       # posts al día antes de esperar a mañana
+DIAS_AUTO = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+UNIDADES_PAUSA = ("minute(s)", "day(s)")
 
 class _Blob(ctypes.Structure):
     """DATA_BLOB de Windows para cifrar datos con CryptProtectData."""
@@ -260,9 +268,10 @@ TEXTO_SUAVE = "#8b93c4"
 ACENTO = "#ff2e88"
 PREFIJO_FALLO = "(failed) "
 COLOR_FALLO = "#ff8a80"
+FONDO_FALLO = "#2a1420"
 AUMID = "SnaplyAI.Desktop"
 
-VERSION = "2.2"
+VERSION = "2.3"
 URL_WEB = "https://github.com/Yok333/SnaplyAI"
 URL_RELEASES = URL_WEB + "/releases"
 URL_ULTIMA_VERSION = "https://api.github.com/repos/Yok333/SnaplyAI/releases/latest"
@@ -865,9 +874,29 @@ class App:
         self.rechazadas = 0
         self.cola = queue.Queue()
         self.ocupado = False
+        self._actualizando = False
+        self._version_nueva = ""
+        self._url_version = ""
+        self._url_instalador = ""
+        self._tamano_instalador = 0
         self._desde = time.time()
         self._ventana_normal = ""
         self.var_vigilar = tk.BooleanVar(value=False)
+        self.var_auto = tk.BooleanVar(value=False)
+        self.var_auto_hora = tk.StringVar(value="10")
+        self.var_auto_dias = {
+            clave: tk.BooleanVar(value=False) for clave in DIAS_AUTO
+        }
+        self._auto_hecho = ""
+        self._auto_aviso = ""
+        self._auto_fallido = ""
+        self._motivo_auto = ""
+        self._motivo_lote = ""
+        self._id_auto = None
+        self._cargando_ajustes = False
+        self.var_tray = tk.BooleanVar(value=False)
+        self._icono_tray = None
+        self._saliendo = False
         self.var_carpeta = tk.StringVar(value="")
         self.var_subcarpetas = tk.BooleanVar(value=False)
         self.var_borde = tk.BooleanVar(value=True)
@@ -877,6 +906,8 @@ class App:
         self.var_letra = tk.StringVar(value="Segoe UI")
         self.var_opacidad = tk.DoubleVar(value=0.85)
         self.var_pausa = tk.IntVar(value=5)
+        self.var_pausa_unidad = tk.StringVar(value="minute(s)")
+        self.var_pausa_hora = tk.StringVar(value="10")
         self.var_reintentar = tk.BooleanVar(value=True)
         self.var_motor_caption = tk.StringVar(value="Auto")
         self.var_idioma_caption = tk.StringVar(value="English")
@@ -925,11 +956,33 @@ class App:
             self._agregar_rutas(fotos_iniciales)
         raiz.protocol("WM_DELETE_WINDOW", self._cerrar)
         raiz.bind("<Configure>", self._recordar_ventana)
+        raiz.bind("<Unmap>", self._al_minimizar, add="+")
         self._id_cola = raiz.after(150, self._revisar_cola)
         self._id_carpeta = raiz.after(2000, self._revisar_carpeta)
+        self._id_auto = raiz.after(15000, self._revisar_auto)
         if SESSION_FILE.exists():
             raiz.after(900, self.conectar)
         raiz.after(2500, self._revisar_version)
+        self._escuchar_mostrar()
+
+    def _escuchar_mostrar(self):
+        """Muestra la ventana cuando se abre otra copia de la app."""
+        if not EVENTO:
+            return
+
+        def esperar():
+            try:
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                kernel32.WaitForSingleObject.argtypes = [
+                    ctypes.c_void_p, ctypes.c_uint
+                ]
+                kernel32.WaitForSingleObject.restype = ctypes.c_uint
+                while kernel32.WaitForSingleObject(EVENTO, 0xFFFFFFFF) == 0:
+                    self.cola.put(("mostrar", None))
+            except (OSError, AttributeError):
+                pass
+
+        threading.Thread(target=esperar, daemon=True).start()
 
     # ------------------------------------------------------------------ vista
     def _crear_estilos(self):
@@ -1149,6 +1202,10 @@ class App:
             font=(FUENTE, 9),
         )
         self.etiqueta_version.pack(side="left", padx=(10, 0))
+        self.boton_actualizar = ttk.Button(
+            cabecera, text="Update", style="Acento.TButton",
+            command=self.instalar_actualizacion,
+        )
         self.etiqueta_cuenta = tk.Label(
             cabecera, text="Not connected", bg="#141b3a", fg=CIAN,
             padx=12, pady=4, font=(FUENTE, 9),
@@ -1171,13 +1228,41 @@ class App:
         self.raiz.bind("<Control-o>", lambda _e: self.agregar_fotos())
         self.raiz.bind("<Delete>", self._atajo_quitar)
 
+        fila_estado = tk.Frame(marco, bg=FONDO)
+        fila_estado.pack(fill="x", pady=(0, 12))
         self.etiqueta_estado = tk.Label(
-            marco, text="Connect your account to start.", bg=FONDO, fg=TEXTO_SUAVE,
-            font=(FUENTE, 9), anchor="w",
+            fila_estado, text="Connect your account to start.", bg=FONDO,
+            fg=TEXTO_SUAVE, font=(FUENTE, 9), anchor="w",
         )
-        self.etiqueta_estado.pack(fill="x", pady=(0, 12))
+        self.etiqueta_estado.pack(side="left")
+        casilla_tray = self._casilla(
+            fila_estado, "Minimize to the tray",
+            self.var_tray,
+        )
+        casilla_tray.configure(command=self._cambiar_tray)
+        casilla_tray.pack(side="right")
+
+        self.barra_fallos = tk.Frame(
+            marco, bg=FONDO_FALLO, highlightbackground=COLOR_FALLO,
+            highlightthickness=1,
+        )
+        self.etiqueta_fallos = tk.Label(
+            self.barra_fallos, text="", bg=FONDO_FALLO, fg=COLOR_FALLO,
+            font=(FUENTE, 9), anchor="w", justify="left", wraplength=760,
+        )
+        self.etiqueta_fallos.pack(
+            side="left", fill="x", expand=True, padx=(10, 8), pady=7
+        )
+        ttk.Button(
+            self.barra_fallos, text="Dismiss", command=self.descartar_fallos
+        ).pack(side="right", padx=(0, 8), pady=5)
+        ttk.Button(
+            self.barra_fallos, text="Retry failed",
+            command=self.reintentar_fallidos, style="Acento.TButton",
+        ).pack(side="right", padx=(0, 6), pady=5)
 
         cuerpo = tk.Frame(marco, bg=FONDO)
+        self.cuerpo = cuerpo
         cuerpo.pack(fill="both", expand=True)
 
         derecha = self._columna(cuerpo, ancho=399, padx=(16, 0))
@@ -1239,6 +1324,9 @@ class App:
         botones.pack(side="left", fill="y", padx=(14, 0))
         ttk.Button(botones, text="Add photos", command=self.agregar_fotos,
                    style="Acento.TButton").pack(fill="x")
+        ttk.Button(botones, text="Add folder", command=self.agregar_carpeta).pack(
+            fill="x", pady=(6, 0)
+        )
         ttk.Button(botones, text="Remove photos", command=self.quitar_foto).pack(
             fill="x", pady=6
         )
@@ -1542,8 +1630,27 @@ class App:
             style="Pausa.TSpinbox",
         )
         self.spin_pausa.pack(side="left", padx=8)
-        tk.Label(fila_pausa, text="minute(s) between posts", bg=TARJETA, fg=TEXTO_SUAVE,
+        ttk.Combobox(
+            fila_pausa, textvariable=self.var_pausa_unidad, state="readonly",
+            width=9, values=list(UNIDADES_PAUSA),
+        ).pack(side="left", padx=(8, 0))
+        tk.Label(fila_pausa, text="between posts", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left", padx=(6, 0))
+
+        self.fila_pausa_hora = tk.Frame(accion, bg=TARJETA)
+        tk.Label(self.fila_pausa_hora, text="One post each day at",
+                 bg=TARJETA, fg=TEXTO_SUAVE,
                  font=(FUENTE, 9)).pack(side="left")
+        self.spin_pausa_hora = ttk.Spinbox(
+            self.fila_pausa_hora, from_=0, to=23, width=3,
+            textvariable=self.var_pausa_hora, style="Pausa.TSpinbox",
+            command=self._cambiar_pausa_unidad,
+        )
+        self.spin_pausa_hora.pack(side="left", padx=6)
+        tk.Label(self.fila_pausa_hora, text="h", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left")
+        self.var_pausa_unidad.trace_add("write", lambda *_: self._cambiar_pausa_unidad())
+        self.var_pausa_hora.trace_add("write", lambda *_: self._guardar_ajustes())
 
         self.casilla_reintentar = self._casilla(
             accion, "Retry if the network fails or Instagram asks to wait",
@@ -1563,6 +1670,38 @@ class App:
         self.var_tope.trace_add("write", lambda *_: self._cambiar_tope())
         tk.Label(fila_tope, text="then it waits for the next day", bg=TARJETA,
                  fg=TEXTO_SUAVE, font=(FUENTE, 8)).pack(side="left")
+
+        fila_auto = tk.Frame(accion, bg=TARJETA)
+        fila_auto.pack(fill="x", pady=(10, 0))
+        casilla_auto = self._casilla(fila_auto, "Auto post", self.var_auto)
+        casilla_auto.configure(command=self._cambiar_auto)
+        casilla_auto.pack(side="left")
+        tk.Label(fila_auto, text="at", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left", padx=(10, 0))
+        self.spin_auto_hora = ttk.Spinbox(
+            fila_auto, from_=0, to=23, width=3,
+            textvariable=self.var_auto_hora, style="Pausa.TSpinbox",
+            command=self._cambiar_auto,
+        )
+        self.spin_auto_hora.pack(side="left", padx=6)
+        tk.Label(fila_auto, text="h, \u00b159 min", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left")
+
+        fila_dias = tk.Frame(accion, bg=TARJETA)
+        fila_dias.pack(fill="x", pady=(4, 0))
+        for clave in DIAS_AUTO:
+            casilla_dia = self._casilla(
+                fila_dias, clave, self.var_auto_dias[clave]
+            )
+            casilla_dia.configure(command=self._cambiar_auto, padx=2)
+            casilla_dia.pack(side="left", padx=(0, 4))
+
+        self.etiqueta_auto = tk.Label(
+            accion, text="", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 8), anchor="w", justify="left", wraplength=380,
+        )
+        self.etiqueta_auto.pack(fill="x", pady=(2, 0))
+        self.var_auto_hora.trace_add("write", lambda *_: self._cambiar_auto())
 
         self.boton_borrar = ttk.Button(
             accion, text="Delete last post", command=self.borrar_ultimo,
@@ -1609,6 +1748,294 @@ class App:
         except (ValueError, tk.TclError):
             tope = MAX_POSTS_DIA
         return max(1, min(60, tope))
+
+    # ------------------------------------------------------------ auto post
+    def _hora_auto(self):
+        return self._hora_de_caja(self.var_auto_hora)
+
+    @staticmethod
+    def _minuto_auto(fecha):
+        """Minuto al azar de ese dia, siempre el mismo aunque reinicies."""
+        return random.Random("auto-" + str(fecha)).randrange(60)
+
+    def _dias_auto(self):
+        return [
+            indice for indice, clave in enumerate(DIAS_AUTO)
+            if self.var_auto_dias[clave].get()
+        ]
+
+    def _momento_auto(self, fecha):
+        return datetime(
+            fecha.year, fecha.month, fecha.day, self._hora_auto(),
+            self._minuto_auto(fecha.strftime("%Y-%m-%d")),
+        )
+
+    def _proxima_auto(self, ahora=None):
+        """El proximo dia y hora en que va a publicar, o None."""
+        if not self.var_auto.get():
+            return None
+        dias = self._dias_auto()
+        if not dias:
+            return None
+        ahora = ahora or datetime.now()
+        for salto in range(8):
+            dia = ahora.date() + timedelta(days=salto)
+            if dia.weekday() not in dias:
+                continue
+            if dia.strftime("%Y-%m-%d") == self._auto_hecho:
+                continue
+            momento = self._momento_auto(dia)
+            if momento > ahora:
+                return momento
+        return None
+
+    def _cambiar_auto(self, *_args):
+        """Guarda la casilla, los dias y la hora del auto post."""
+        if self._cargando_ajustes:
+            return
+        self._actualizar_etiqueta_auto()
+        self._guardar_ajustes()
+
+    def _actualizar_etiqueta_auto(self):
+        if not hasattr(self, "etiqueta_auto"):
+            return
+        if not self.var_auto.get():
+            self.etiqueta_auto.configure(
+                text="One photo from the watched folder, on the days you "
+                "pick."
+            )
+            return
+        proxima = self._proxima_auto()
+        if proxima is None:
+            texto = "Choose at least one day."
+        else:
+            texto = "Next auto post: " + proxima.strftime("%a %d %b, %H:%M")
+        self.etiqueta_auto.configure(text=texto)
+
+    def _revisar_auto(self):
+        """Cada medio minuto mira si toca publicar solo."""
+        try:
+            self._auto_intentar()
+        except Exception as error:  # noqa: BLE001 - no corta el reloj
+            self.escribir(f"Auto post: {mensaje_claro(error)}")
+        finally:
+            self._actualizar_etiqueta_auto()
+            self._id_auto = self.raiz.after(30000, self._revisar_auto)
+
+    def _auto_intentar(self, ahora=None):
+        """Publica una foto si hoy toca y ya llego la hora."""
+        if not self.var_auto.get() or self.ocupado or self.cliente is None:
+            return
+        if self._ventana_revision is not None:
+            return
+        dias = self._dias_auto()
+        ahora = ahora or datetime.now()
+        if ahora.weekday() not in dias:
+            return
+        fecha = ahora.strftime("%Y-%m-%d")
+        if self._auto_hecho == fecha:
+            return
+        momento = self._momento_auto(ahora.date())
+        if ahora < momento:
+            return
+        if ahora >= momento + timedelta(minutes=60):
+            # La hora de hoy ya paso: no se publica a deshoras.
+            self._auto_cerrar_dia(fecha)
+            return
+        if self.var_firma.get() and not self.entrada_firma.get().strip():
+            self.escribir(
+                "Auto post: the signature is on but its text is empty."
+            )
+            self._auto_cerrar_dia(fecha)
+            return
+        carpeta = self.var_carpeta.get()
+        if not carpeta or not Path(carpeta).is_dir():
+            self._auto_avisar("carpeta", "Auto post: choose a folder first.")
+            return
+        ruta = self._proxima_foto_auto(carpeta)
+        if not ruta:
+            self._auto_avisar(
+                fecha,
+                "Auto post: there is no new photo in the watched folder.",
+            )
+            return
+        self._auto_cerrar_dia(fecha)
+        self._auto_publicar(ruta)
+
+    def _auto_avisar(self, clave, texto):
+        """Anota un aviso del auto post una sola vez por clave."""
+        if self._auto_aviso != clave:
+            self._auto_aviso = clave
+            self.escribir(texto)
+
+    def _auto_cerrar_dia(self, fecha):
+        """Marca el dia como hecho, para no publicar dos veces."""
+        self._auto_hecho = fecha
+        self._guardar_ajustes()
+
+    def _proxima_foto_auto(self, carpeta):
+        """La primera foto de la carpeta que todavia no se publico."""
+        for ruta in self._fotos_de_carpeta(carpeta, self.var_subcarpetas.get()):
+            if self._clave_ruta(ruta) in self.publicadas:
+                continue
+            huella = self._huella_de(ruta)
+            if huella and huella in self.huellas:
+                continue
+            return ruta
+        return ""
+
+    def _texto_auto(self, ruta):
+        """El texto de la foto automatica: los ajustes del panel."""
+        if self.var_texto_ia.get():
+            texto = self.textos_fotos.get(ruta) or self.texto_comun
+        else:
+            texto = self._texto()
+        if self.var_camara.get():
+            datos = datos_camara(ruta, self.var_gps.get())
+            if datos and datos not in texto:
+                texto = f"{texto}\n\n{datos}".strip()
+        if self.var_hashtags.get() and texto:
+            ya = {
+                etiqueta.lower()
+                for etiqueta in re.findall(r"#[^\s#]+", texto)
+            }
+            nuevas = [
+                etiqueta for etiqueta in self._lista_hashtags()
+                if etiqueta.lower() not in ya
+            ][:max(0, MAX_HASHTAGS - len(ya))]
+            while nuevas and len(texto + "\n\n" + " ".join(nuevas)) > MAX_TEXTO:
+                nuevas.pop()
+            if nuevas:
+                texto = texto + "\n\n" + " ".join(nuevas)
+                self._avanzar_turno()
+                self._guardar_ajustes()
+        return texto.strip()[:MAX_TEXTO]
+
+    def _auto_publicar(self, ruta):
+        """Publica la foto sin pasar por la ventana de revision."""
+        texto = self._texto_auto(ruta)
+        destino = self.var_destino.get()
+        borde = self.var_borde.get()
+        firma = self.entrada_firma.get().strip() if self.var_firma.get() else ""
+        self.escribir(f"Auto post: {Path(ruta).name}")
+        self.estado("Auto post: publishing...", "#555")
+        self._auto_fallido = ""
+        self._motivo_auto = ""
+        self._actualizar_barra_fallos()
+        self._enviar(
+            destino, [ruta], texto, borde, firma, self._posicion(),
+            self._estilo_firma(), self._leer_pausa(), auto=True,
+        )
+
+    # --------------------------------------------------------------- bandeja
+    def _cambiar_tray(self):
+        """Guarda la casilla de la bandeja."""
+        self._guardar_ajustes()
+        if not self.var_tray.get():
+            self._detener_tray()
+
+    def _imagen_tray(self):
+        """El icono de la app para la bandeja, en cuadrado y transparente."""
+        try:
+            with Image.open(ruta_icono()) as original:
+                icono = original.convert("RGBA")
+        except (OSError, UnidentifiedImageError):
+            return None
+        lado = max(icono.size)
+        fondo = Image.new("RGBA", (lado, lado), (0, 0, 0, 0))
+        fondo.paste(icono, ((lado - icono.width) // 2,
+                            (lado - icono.height) // 2))
+        return fondo.resize((64, 64), Image.Resampling.LANCZOS)
+
+    def _iniciar_tray(self):
+        """Pone el icono junto al reloj."""
+        if pystray is None or self._icono_tray is not None:
+            return
+        imagen = self._imagen_tray()
+        if imagen is None:
+            return
+        menu = pystray.Menu(
+            pystray.MenuItem(
+                "Open SnaplyAI",
+                lambda *_: self.cola.put(("tray", "abrir")),
+                default=True,
+            ),
+            pystray.MenuItem(
+                "Exit", lambda *_: self.cola.put(("tray", "salir"))
+            ),
+        )
+        self._icono_tray = pystray.Icon(
+            "SnaplyAI", imagen, f"SnaplyAI {VERSION}", menu
+        )
+        self._icono_tray.run_detached()
+
+    def _detener_tray(self):
+        """Quita el icono de la bandeja."""
+        icono = self._icono_tray
+        self._icono_tray = None
+        if icono is not None:
+            try:
+                icono.stop()
+            except Exception:  # noqa: BLE001 - la bandeja no rompe el cierre
+                pass
+
+    def _a_tray(self):
+        """Esconde la ventana y deja la app corriendo en la bandeja."""
+        self._iniciar_tray()
+        if self._icono_tray is None:
+            # Sin icono no habría forma de volver a la ventana.
+            self.escribir(
+                "The tray icon could not be added. The window stays open."
+            )
+            return
+        self._guardar_ajustes()
+        self.raiz.withdraw()
+        self.escribir(
+            "SnaplyAI keeps running in the tray, next to the clock. "
+            "Open it from the icon or close it from its menu."
+        )
+        try:
+            self._icono_tray.notify(
+                "Still running here. Auto post keeps working.", "SnaplyAI"
+            )
+        except Exception:  # noqa: BLE001 - el aviso es opcional
+            pass
+
+    def _mostrar_ventana(self):
+        """Muestra la ventana otra vez, aunque esté minimizada o en la bandeja."""
+        self._detener_tray()
+        try:
+            self.raiz.deiconify()
+            self.raiz.state("normal")
+            self.raiz.lift()
+            self.raiz.attributes("-topmost", True)
+            self.raiz.after(
+                300, lambda: self.raiz.attributes("-topmost", False)
+            )
+            self.raiz.focus_force()
+        except tk.TclError:
+            pass
+
+    def _salir_desde_tray(self):
+        """Cierra la app desde el menu de la bandeja."""
+        self.raiz.deiconify()
+        self._saliendo = True
+        try:
+            self._cerrar()
+        finally:
+            self._saliendo = False
+
+    def _al_minimizar(self, evento=None):
+        """Si la opcion esta puesta, minimizar manda la app a la bandeja."""
+        if evento is not None and evento.widget is not self.raiz:
+            return
+        if not self.var_tray.get() or pystray is None or self._saliendo:
+            return
+        try:
+            if self.raiz.state() == "iconic":
+                self._a_tray()
+        except tk.TclError:
+            pass
 
     def _mostrar_posts(self):
         if not hasattr(self, "etiqueta_posts"):
@@ -1674,6 +2101,7 @@ class App:
             ajustes = json.loads(AJUSTES_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
+        self._cargando_ajustes = True
         self.var_borde.set(bool(ajustes.get("borde_blanco", True)))
         self.var_firma.set(bool(ajustes.get("firma_activa", False)))
         posicion = str(ajustes.get("posicion", "Bottom right"))
@@ -1729,6 +2157,14 @@ class App:
             self.var_pausa.set(max(1, min(60, int(ajustes.get("pausa_minutos", 5)))))
         except (TypeError, ValueError):
             pass
+        unidad = str(ajustes.get("pausa_unidad", "minute(s)"))
+        if unidad in UNIDADES_PAUSA:
+            self.var_pausa_unidad.set(unidad)
+        try:
+            hora = int(ajustes.get("pausa_hora", 10))
+        except (TypeError, ValueError):
+            hora = 10
+        self.var_pausa_hora.set(str(max(0, min(23, hora))))
         destino = ajustes.get("destino", "feed")
         if destino in ("feed", "separadas", "historia"):
             self.var_destino.set(destino)
@@ -1743,29 +2179,53 @@ class App:
                 self.raiz.state("zoomed")
             except tk.TclError:
                 pass
+        self.var_auto.set(bool(ajustes.get("auto_post", False)))
+        try:
+            hora = int(ajustes.get("auto_hora", 10))
+        except (TypeError, ValueError):
+            hora = 10
+        self.var_auto_hora.set(str(max(0, min(23, hora))))
+        dias = ajustes.get("auto_dias", [])
+        if not isinstance(dias, list):
+            dias = []
+        elegidos = {int(d) for d in dias if isinstance(d, (int, float))}
+        for indice, clave in enumerate(DIAS_AUTO):
+            self.var_auto_dias[clave].set(indice in elegidos)
+        self._auto_hecho = str(ajustes.get("auto_hecho", ""))
+        self.var_tray.set(bool(ajustes.get("tray", False)))
+        self._auto_fallido = str(ajustes.get("auto_fallido", "") or "")
+        self._motivo_auto = str(ajustes.get("motivo_auto", "") or "")
+        if self._auto_fallido and not Path(self._auto_fallido).is_file():
+            self._auto_fallido = ""
+            self._motivo_auto = ""
+        self._cargando_ajustes = False
+        self._actualizar_destino()
+        self._actualizar_etiqueta_auto()
+        self._actualizar_barra_fallos()
 
     def _recordar_ventana(self, evento=None):
         """Anota el tamaño y la posición cuando la ventana no está maximizada."""
         if evento is not None and evento.widget is not self.raiz:
             return
         try:
-            if self.raiz.state() == "normal":
-                self._ventana_normal = self.raiz.geometry()
+            if self.raiz.state() != "normal":
+                return
+            if self.raiz.winfo_width() < 300 or self.raiz.winfo_height() < 300:
+                return
+            self._ventana_normal = self.raiz.geometry()
         except tk.TclError:
             pass
 
     def _ventana_actual(self):
+        """Tamaño y posición para guardar; nunca un valor de ventana escondida."""
         try:
-            if self.raiz.state() == "normal":
+            if (self.raiz.state() == "normal"
+                    and self.raiz.winfo_width() >= 300
+                    and self.raiz.winfo_height() >= 300):
                 return self.raiz.geometry()
         except tk.TclError:
             pass
-        if self._ventana_normal:
-            return self._ventana_normal
-        try:
-            return self.raiz.geometry()
-        except tk.TclError:
-            return ""
+        return self._ventana_normal
 
     def _aplicar_ventana(self, texto):
         """Devuelve la ventana a su tamaño y posición guardados, si se puede."""
@@ -1777,11 +2237,11 @@ class App:
 
         ancho, alto, x, y = (int(valor) for valor in partes.groups())
         ancho_min, alto_min = self.raiz.minsize()
+        if ancho < ancho_min or alto < alto_min:
+            # Un tamaño imposible (por ejemplo 1x1): queda el tamaño normal.
+            return
         pantalla_ancho = self.raiz.winfo_screenwidth()
         pantalla_alto = self.raiz.winfo_screenheight()
-
-        ancho = max(ancho, ancho_min)
-        alto = max(alto, alto_min)
 
         # Si la ventana quedaría fuera de la pantalla, se centra.
         if (x < 0 or y < 0 or x + 200 > pantalla_ancho
@@ -1794,6 +2254,7 @@ class App:
         ancho = min(ancho, pantalla_ancho)
         alto = min(alto, pantalla_alto)
         self.raiz.geometry(f"{ancho}x{alto}+{x}+{y}")
+        self._ventana_normal = f"{ancho}x{alto}+{x}+{y}"
 
     def _olvidar_clave_si_toca(self, *_args):
         """Borra la contraseña guardada si quitas las casillas."""
@@ -1827,6 +2288,8 @@ class App:
             "firma_letra": self.var_letra.get(),
             "firma_opacidad": round(self._estilo_firma()["opacidad"], 2),
             "pausa_minutos": self._minutos_pausa(),
+            "pausa_unidad": self.var_pausa_unidad.get(),
+            "pausa_hora": self._hora_pausa(),
             "destino": self.var_destino.get(),
             "reintentar": self.var_reintentar.get(),
             "vigilar": self.var_vigilar.get(),
@@ -1841,6 +2304,16 @@ class App:
             "hashtags_turno": self.hashtags_turno,
             "subcarpetas": self.var_subcarpetas.get(),
             "carpeta": self.var_carpeta.get(),
+            "auto_post": self.var_auto.get(),
+            "auto_hora": self._hora_auto(),
+            "auto_dias": [
+                indice for indice, clave in enumerate(DIAS_AUTO)
+                if self.var_auto_dias[clave].get()
+            ],
+            "auto_hecho": self._auto_hecho,
+            "auto_fallido": self._auto_fallido,
+            "motivo_auto": self._motivo_auto,
+            "tray": self.var_tray.get(),
             "ventana": self._ventana_actual(),
             "maximizada": self.raiz.state() == "zoomed"
             if self.raiz.winfo_exists() else False,
@@ -1918,19 +2391,76 @@ class App:
                 f"\n\n{len(self.fotos)} photo(s) are still in the list. They "
                 "stay in the draft for the next time."
             )
-        texto += "\n\nClose the app?"
+        texto += "\n\nClose the app completely and stop the work?"
         return messagebox.askyesno("Close", texto, parent=self.raiz)
 
+    def _preguntar_cierre(self):
+        """Al apretar la X: cerrar del todo o dejar la app en la bandeja."""
+        if pystray is None:
+            return "cerrar"
+        ventana = tk.Toplevel(self.raiz)
+        ventana.title("Close SnaplyAI")
+        ventana.configure(bg=FONDO)
+        ventana.transient(self.raiz)
+        ventana.resizable(False, False)
+        marco = tk.Frame(ventana, bg=TARJETA, padx=20, pady=16)
+        marco.pack(padx=14, pady=14)
+        tk.Label(marco, text="Close SnaplyAI?", bg=TARJETA, fg=TEXTO,
+                 font=(FUENTE, 12, "bold")).pack(anchor="w")
+        tk.Label(
+            marco,
+            text=("Keep it running in the background, in the tray next to the "
+                  "clock: the auto post and the folder watch go on.\n\n"
+                  "Or close it completely: nothing posts until you open "
+                  "it again."),
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 9), justify="left",
+            wraplength=440,
+        ).pack(anchor="w", pady=(8, 14))
+        botones = tk.Frame(marco, bg=TARJETA)
+        botones.pack(fill="x")
+        resultado = {"valor": "cancelar"}
+
+        def elegir(valor):
+            resultado["valor"] = valor
+            ventana.destroy()
+
+        for texto_boton, valor, estilo_boton in (
+            ("Keep running in the background", "tray", "Acento.TButton"),
+            ("Close completely", "cerrar", "TButton"),
+            ("Cancel", "cancelar", "TButton"),
+        ):
+            ttk.Button(
+                botones, text=texto_boton, style=estilo_boton,
+                command=lambda v=valor: elegir(v),
+            ).pack(side="left", padx=(0, 8))
+        ventana.protocol("WM_DELETE_WINDOW", lambda: elegir("cancelar"))
+        barra_titulo_oscuro(ventana)
+        try:
+            ventana.grab_set()
+        except tk.TclError:
+            pass
+        self.raiz.wait_window(ventana)
+        return resultado["valor"]
+
     def _cerrar(self):
+        if not self._saliendo:
+            eleccion = self._preguntar_cierre()
+            if eleccion == "cancelar":
+                return
+            if eleccion == "tray":
+                self._a_tray()
+                return
         if self.ocupado:
             if not self._confirmar_cierre():
                 return
             self.detener.set()
+        self._detener_tray()
         self._guardar_ajustes()
         self._guardar_borrador()
         self._auto_ia_cola.put(None)
         for identificador in (getattr(self, "_id_cola", None),
-                              getattr(self, "_id_carpeta", None)):
+                              getattr(self, "_id_carpeta", None),
+                              getattr(self, "_id_auto", None)):
             if identificador:
                 try:
                     self.raiz.after_cancel(identificador)
@@ -1963,9 +2493,17 @@ class App:
         if not hasattr(self, "spin_pausa"):
             return
         destino = self.var_destino.get()
-        self.spin_pausa.configure(
-            state="disabled" if destino == "historia" else "normal"
-        )
+        if self._pausa_es_dias_ui():
+            self.spin_pausa.configure(state="disabled")
+            if not self.fila_pausa_hora.winfo_ismapped():
+                self.fila_pausa_hora.pack(
+                    fill="x", pady=(4, 0), before=self.casilla_reintentar
+                )
+        else:
+            self.spin_pausa.configure(
+                state="disabled" if destino == "historia" else "normal"
+            )
+            self.fila_pausa_hora.pack_forget()
         if destino == "separadas":
             self.estado(
                 "Each photo is posted alone, with the pause you choose.", "#555"
@@ -1982,6 +2520,65 @@ class App:
         except (ValueError, tk.TclError):
             minutos = 5
         return max(1, min(60, minutos))
+
+    @staticmethod
+    def _hora_de_caja(var):
+        """Hora de 0 a 23 de una caja de texto; 10 si no se entiende."""
+        try:
+            hora = int(float(str(var.get()).replace(",", ".")))
+        except (ValueError, tk.TclError):
+            hora = 10
+        return max(0, min(23, hora))
+
+    def _hora_pausa(self):
+        return self._hora_de_caja(self.var_pausa_hora)
+
+    def _pausa_es_dias_ui(self):
+        return self.var_pausa_unidad.get() == "day(s)"
+
+    def _leer_pausa(self):
+        """La pausa elegida en el panel, para el lote."""
+        return {
+            "unidad": "dias" if self._pausa_es_dias_ui() else "minutos",
+            "valor": self._minutos_pausa(),
+            "hora": self._hora_pausa(),
+        }
+
+    def _cambiar_pausa_unidad(self, _evento=None):
+        if self._cargando_ajustes:
+            return
+        self._actualizar_destino()
+        self._guardar_ajustes()
+
+    @staticmethod
+    def _pausa_es_dias(pausa):
+        return isinstance(pausa, dict) and pausa.get("unidad") == "dias"
+
+    @staticmethod
+    def _segundos_hasta_dia(hora, ahora=None):
+        """Segundos hasta el dia siguiente a la hora dada."""
+        ahora = ahora or datetime.now()
+        objetivo = (ahora + timedelta(days=1)).replace(
+            hour=max(0, min(23, int(hora))), minute=0, second=0, microsecond=0
+        )
+        return max(1.0, (objetivo - ahora).total_seconds())
+
+    def _segundos_pausa(self, pausa):
+        if self._pausa_es_dias(pausa):
+            return self._segundos_hasta_dia(pausa["hora"])
+        return float(pausa["valor"]) * 60
+
+    @staticmethod
+    def _texto_restante(segundos):
+        """Tiempo que falta en palabras: «45 second(s)», «20 minute(s)», «2 h 5 min»."""
+        segundos = max(1, int(segundos))
+        if segundos < 60:
+            return f"{segundos} second(s)"
+        minutos = segundos // 60
+        if minutos < 120:
+            return f"{minutos} minute(s)"
+        horas, resto = divmod(minutos, 60)
+        return f"{horas} h {resto} min"
 
     def detener_tanda(self):
         self.detener.set()
@@ -2685,6 +3282,22 @@ class App:
         )
         self._agregar_rutas(rutas)
 
+    def agregar_carpeta(self):
+        """Agrega a la lista todas las fotos de una carpeta."""
+        carpeta = filedialog.askdirectory(
+            title="Choose the folder with your photos"
+        )
+        if not carpeta:
+            return
+        rutas = self._fotos_de_carpeta(carpeta, self.var_subcarpetas.get())
+        if not rutas:
+            self.estado("No photos in that folder.", "#a55")
+            return
+        nuevas = self._agregar_rutas(rutas)
+        self.escribir(
+            f"{nuevas} photo(s) from the folder: {carpeta}"
+        )
+
     def _clave_ruta(self, ruta):
         """Devuelve una clave para comparar rutas sin importar mayúsculas."""
         try:
@@ -3028,13 +3641,115 @@ class App:
     def _limpiar_fallidas(self):
         """Quita las marcas de fallo antes de otro intento."""
         self.fallidas.clear()
+        self._motivo_lote = ""
         self._pintar_fallos()
+        self._actualizar_barra_fallos()
 
     def _cuenta_fallidas(self):
         """Cuántas fotos de la lista fallaron en el último intento."""
         return sum(
             1 for ruta in self.fotos if self._clave_ruta(ruta) in self.fallidas
         )
+
+    def _texto_fallo(self):
+        """Frase del fallo pendiente, para la barra y el aviso de Windows."""
+        if self._auto_fallido:
+            return (
+                f"Auto post failed: {Path(self._auto_fallido).name}. "
+                f"{self._motivo_auto}"
+            )
+        fallidas = self._cuenta_fallidas()
+        if fallidas:
+            return f"{fallidas} photo(s) failed to post. {self._motivo_lote}"
+        return ""
+
+    def _actualizar_barra_fallos(self):
+        """Muestra u oculta la barra roja según haya fallos pendientes."""
+        if not hasattr(self, "barra_fallos"):
+            return
+        texto = self._texto_fallo()
+        self.etiqueta_fallos.configure(text=texto)
+        if texto:
+            if not self.barra_fallos.winfo_ismapped():
+                self.barra_fallos.pack(
+                    fill="x", pady=(0, 10), before=self.cuerpo
+                )
+        else:
+            self.barra_fallos.pack_forget()
+
+    @staticmethod
+    def _motivo_fallo(error):
+        """Motivo corto de un fallo al publicar."""
+        if isinstance(error, (LoginRequired, ChallengeRequired, BadPassword)):
+            return (
+                "Session expired. Press «Connect» with your user and "
+                "password, then retry."
+            )
+        if isinstance(error, ERRORES_RED + _ERROR_CONEXION_IG):
+            return "No internet connection. Check the internet, then retry."
+        return str(error)
+
+    def _registrar_fallo(self, dato):
+        """Anota un fallo: marca en la ventana y avisa en Windows."""
+        rutas = [ruta for ruta in (dato.get("rutas") or []) if ruta]
+        motivo = str(dato.get("motivo") or "It did not post.")
+        if dato.get("auto"):
+            self._auto_fallido = rutas[0] if rutas else ""
+            self._motivo_auto = motivo
+        else:
+            self._marcar_fallidas(rutas)
+            self._motivo_lote = motivo
+        self._actualizar_barra_fallos()
+        texto = self._texto_fallo()
+        if not texto:
+            return
+        self.escribir(f"FAILED: {texto}")
+        self.estado("A post failed. Press «Retry failed» above.", "#a33")
+        self._avisar_fallo(texto)
+
+    def _avisar_fallo(self, texto):
+        """Sonido y notificación de Windows de un fallo al publicar."""
+        self._sonar()
+
+        def avisar():
+            if self._notificar_windows("SnaplyAI: post failed", texto):
+                return
+            icono = self._icono_tray
+            if icono is not None:
+                try:
+                    icono.notify(texto, "SnaplyAI: post failed")
+                except Exception:  # noqa: BLE001 - el aviso es opcional
+                    pass
+
+        threading.Thread(target=avisar, daemon=True).start()
+
+    def reintentar_fallidos(self):
+        """Reintenta lo que falló: el auto post o las fotos marcadas."""
+        if self.ocupado:
+            return
+        if self._auto_fallido:
+            if self.cliente is None:
+                messagebox.showinfo(
+                    "No account", "Press «Connect» first.", parent=self.raiz
+                )
+                return
+            if not Path(self._auto_fallido).is_file():
+                self.descartar_fallos()
+                messagebox.showinfo(
+                    "Photo missing",
+                    "The photo of the auto post is no longer in the folder.",
+                    parent=self.raiz,
+                )
+                return
+            self._auto_publicar(self._auto_fallido)
+            return
+        self.publicar(solo_fallidas=True)
+
+    def descartar_fallos(self):
+        """Quita la marca roja de fallos de la ventana."""
+        self._auto_fallido = ""
+        self._motivo_auto = ""
+        self._limpiar_fallidas()
 
     def _marcar_publicadas(self, rutas, codigo):
         """Saca las fotos publicadas de la lista y anota su código."""
@@ -3044,6 +3759,9 @@ class App:
         for ruta in rutas:
             self.publicadas[self._clave_ruta(ruta)] = codigo
             self.fallidas.discard(self._clave_ruta(ruta))
+            if ruta == self._auto_fallido:
+                self._auto_fallido = ""
+                self._motivo_auto = ""
             if ruta in self.fotos:
                 indice = self.fotos.index(ruta)
                 self.lista.delete(indice)
@@ -3051,6 +3769,7 @@ class App:
             lineas.append(f"{fecha}\t{codigo}\t{ruta}\n")
             self._guardar_huella(ruta)
             borrar_convertida(ruta)
+        self._actualizar_barra_fallos()
         if not lineas:
             return
         self._guardar_huellas()
@@ -3486,7 +4205,7 @@ class App:
         self._avisar("conectado", self.cuenta)
 
     # --------------------------------------------------------------- publicar
-    def publicar(self):
+    def publicar(self, solo_fallidas=False):
         if self.cliente is None:
             messagebox.showinfo("No account", "Press «Connect» first.")
             return
@@ -3507,6 +4226,14 @@ class App:
             return
         destino = self.var_destino.get()
         fotos = list(self.fotos)
+        if solo_fallidas:
+            fotos = [
+                ruta for ruta in fotos
+                if self._clave_ruta(ruta) in self.fallidas
+            ]
+            if not fotos:
+                self.descartar_fallos()
+                return
         borde = self.var_borde.get()
         firma = self.entrada_firma.get().strip() if self.var_firma.get() else ""
         if self.var_firma.get() and not firma:
@@ -3516,9 +4243,16 @@ class App:
             return
         posicion = self._posicion()
         estilo = self._estilo_firma()
-        minutos = self._minutos_pausa()
+        pausa = self._leer_pausa()
+        dias = self._pausa_es_dias(pausa)
         if destino == "historia" and len(fotos) > 1:
-            self.escribir("Only the first photo goes to the story.")
+            if dias:
+                self.escribir(
+                    f"{len(fotos)} stories: one each day at "
+                    f"{pausa['hora']:02d}:00."
+                )
+            else:
+                self.escribir("Only the first photo goes to the story.")
         if destino == "separadas" and len(fotos) < 2:
             self.escribir("With one photo there is no pause: it goes to the profile.")
         if destino == "separadas" and self.textos_fotos:
@@ -3527,37 +4261,45 @@ class App:
             )
         if destino == "feed" and len(fotos) > MAX_CARRUSEL:
             grupos = (len(fotos) + MAX_CARRUSEL - 1) // MAX_CARRUSEL
+            cola = (
+                f"one each day at {pausa['hora']:02d}:00"
+                if dias else f"{pausa['valor']} minute(s) between them"
+            )
             self.escribir(
                 f"{len(fotos)} photos: {grupos} carousels of {MAX_CARRUSEL} "
-                f"photos or less, with a {minutos} minute(s) pause between them."
+                f"photos or less, {cola}."
             )
 
         self._mostrar_revision(
-            destino, fotos, texto, borde, firma, posicion, estilo, minutos
+            destino, fotos, texto, borde, firma, posicion, estilo, pausa
         )
 
-    def _resumen_destino(self, destino, fotos, minutos):
+    def _resumen_destino(self, destino, fotos, pausa):
         """Frase que dice qué va a salir."""
+        dias = self._pausa_es_dias(pausa)
+        cada_dia = f"one each day at {pausa['hora']:02d}:00"
+        minutos = pausa["valor"]
         if destino == "historia":
+            if dias and len(fotos) > 1:
+                return f"Story: {len(fotos)} stories, {cada_dia}."
             extra = "" if len(fotos) == 1 else " The first photo only."
             return f"Story: 1 photo.{extra}"
         if destino == "separadas" and len(fotos) > 1:
-            return (
-                f"One photo per post: {len(fotos)} posts, {minutos} "
-                "minute(s) between them."
-            )
+            cola = cada_dia if dias else f"{minutos} minute(s) between them"
+            return f"One photo per post: {len(fotos)} posts, {cola}."
         if destino == "feed" and len(fotos) > MAX_CARRUSEL:
             grupos = (len(fotos) + MAX_CARRUSEL - 1) // MAX_CARRUSEL
+            cola = cada_dia if dias else f"{minutos} minute(s) between them"
             return (
                 f"Carousel: {len(fotos)} photos in {grupos} carousels of "
-                f"{MAX_CARRUSEL} or less, {minutos} minute(s) between them."
+                f"{MAX_CARRUSEL} or less, {cola}."
             )
         if len(fotos) == 1:
             return "One photo in one post."
         return f"Carousel: {len(fotos)} photos in one post."
 
     def _mostrar_revision(self, destino, fotos, texto, borde, firma, posicion,
-                          estilo, minutos):
+                          estilo, pausa):
         """Ventana con el texto final y la primera foto, antes de enviar."""
         if self._ventana_revision is not None:
             try:
@@ -3616,7 +4358,7 @@ class App:
         derecho = tk.Frame(marco, bg=TARJETA)
         derecho.grid(row=2, column=1, rowspan=2, sticky="nsew", padx=(16, 0))
         tk.Label(
-            derecho, text=self._resumen_destino(destino, fotos, minutos),
+            derecho, text=self._resumen_destino(destino, fotos, pausa),
             bg=TARJETA, fg=TEXTO, font=(FUENTE, 9), justify="left",
             anchor="w", wraplength=380,
         ).pack(fill="x")
@@ -3649,7 +4391,7 @@ class App:
         def enviar():
             cerrar(aviso=False)
             self._enviar(destino, fotos, texto, borde, firma, posicion,
-                         estilo, minutos)
+                         estilo, pausa)
 
         botones = tk.Frame(marco, bg=TARJETA)
         botones.grid(row=4, column=0, columnspan=2, sticky="e", pady=(14, 0))
@@ -3666,22 +4408,52 @@ class App:
             pass
 
     def _enviar(self, destino, fotos, texto, borde, firma, posicion, estilo,
-                minutos):
+                pausa, auto=False):
         """Manda el post, después de la revisión."""
         self.detener.clear()
-        self._limpiar_fallidas()
+        if not auto:
+            self._limpiar_fallidas()
         self._guardar_ajustes()
         self._poner_ocupado(True, "Publishing...")
         self.boton_detener.configure(state="normal")
-        if destino == "separadas" and len(fotos) > 1:
-            self.escribir(
-                f"Batch: {len(fotos)} photos, one by one, with a {minutos} minute(s) pause."
-            )
-        self._en_hilo(
-            lambda: self._tarea_publicar(
-                fotos, texto, destino, borde, firma, posicion, minutos, estilo
-            )
-        )
+        dias = self._pausa_es_dias(pausa)
+        if len(fotos) > 1 and (
+            destino == "separadas"
+            or (destino == "historia" and dias)
+        ):
+            if dias:
+                self.escribir(
+                    f"Batch: {len(fotos)} posts, one each day at "
+                    f"{pausa['hora']:02d}:00. Keep the app open."
+                )
+            else:
+                self.escribir(
+                    f"Batch: {len(fotos)} photos, one by one, with "
+                    f"{pausa['valor']} minute(s) between them."
+                )
+        def tarea():
+            try:
+                self._tarea_publicar(
+                    fotos, texto, destino, borde, firma, posicion, pausa,
+                    estilo,
+                )
+            except Detenido:
+                raise
+            except TwoFactorRequired:
+                raise
+            except Exception as error:  # noqa: BLE001 - se avisa como fallo
+                self._avisar("log", "ERROR: " + mensaje_claro(error))
+                self._avisar("detalle", traceback.format_exc())
+                self._avisar(
+                    "fallo",
+                    {
+                        "rutas": list(fotos),
+                        "motivo": self._motivo_fallo(error),
+                        "auto": auto,
+                    },
+                )
+
+        self._en_hilo(tarea)
 
     def _comprobar_sesion(self):
         """Pregunta a Instagram si la sesión sigue viva.
@@ -3699,7 +4471,7 @@ class App:
         return "bien"
 
     def _tarea_publicar(self, fotos, texto, destino, borde, firma, posicion,
-                        minutos, estilo=None):
+                        pausa, estilo=None):
         carpeta = tempfile.mkdtemp(prefix="ig_fotos_")
         try:
             if firma:
@@ -3710,9 +4482,11 @@ class App:
             if not borde:
                 self._avisar("log", "White border off: photos are cropped at the center.")
 
-            largo = bool(minutos) and (
+            dias = self._pausa_es_dias(pausa)
+            largo = (
                 (destino == "separadas" and len(fotos) > 1)
                 or (destino == "feed" and len(fotos) > MAX_CARRUSEL)
+                or (destino == "historia" and dias and len(fotos) > 1)
             )
             if largo:
                 self._avisar(
@@ -3721,7 +4495,7 @@ class App:
                 )
                 estado_sesion = self._comprobar_sesion()
                 if estado_sesion != "bien":
-                    self._avisar("sesion", estado_sesion)
+                    self._avisar("sesion", (estado_sesion, list(fotos)))
                     return
                 self._avisar(
                     "log", "The session is still good: the batch starts."
@@ -3729,13 +4503,20 @@ class App:
 
             if destino == "separadas" and len(fotos) > 1:
                 self._publicar_una_por_una(
-                    fotos, texto, borde, firma, posicion, minutos, carpeta, estilo
+                    fotos, texto, borde, firma, posicion, pausa, carpeta, estilo
+                )
+                return
+
+            if destino == "historia" and dias and len(fotos) > 1:
+                self._publicar_una_por_una(
+                    fotos, texto, borde, firma, posicion, pausa, carpeta, estilo,
+                    historias=True,
                 )
                 return
 
             if destino == "feed" and len(fotos) > MAX_CARRUSEL:
                 self._publicar_carruseles(
-                    fotos, texto, borde, firma, posicion, minutos, carpeta, estilo
+                    fotos, texto, borde, firma, posicion, pausa, carpeta, estilo
                 )
                 return
 
@@ -3790,13 +4571,16 @@ class App:
         finally:
             shutil.rmtree(carpeta, ignore_errors=True)
 
-    def _publicar_una_por_una(self, fotos, texto, borde, firma, posicion, minutos,
-                              carpeta, estilo=None):
-        """Publica cada foto como una publicación aparte, con pausa."""
+    def _publicar_una_por_una(self, fotos, texto, borde, firma, posicion, pausa,
+                              carpeta, estilo=None, historias=False):
+        """Publica cada foto (o historia) aparte, con la pausa elegida."""
         total = len(fotos)
         hechas = 0
         fallidas = 0
+        rutas_fallidas = []
+        motivo = ""
         segundos_post = 0.0
+        que = "Story" if historias else "Photo"
         for numero, ruta in enumerate(fotos, start=1):
             if self.detener.is_set():
                 self._avisar("log", "Batch stopped by you.")
@@ -3815,7 +4599,7 @@ class App:
             promedio = segundos_post / (numero - 1) if numero > 1 else 0.0
             self._aviso_avance(
                 f"Photo {numero} of {total}: {nombre}",
-                minutos, total - numero, promedio,
+                pausa, total - numero, promedio,
             )
             antes = time.time()
             try:
@@ -3824,15 +4608,23 @@ class App:
                     **self._transformacion(ruta),
                 )
                 self._avisar("log", f"Posting {nombre}...")
-                resultado = self._intentar(
-                    lambda: self.cliente.photo_upload(archivo, texto_foto),
-                    f"Photo {numero} of {total}",
-                )
+                if historias:
+                    resultado = self._intentar(
+                        lambda: self.cliente.photo_upload_to_story(
+                            archivo, texto_foto
+                        ),
+                        f"Story {numero} of {total}",
+                    )
+                else:
+                    resultado = self._intentar(
+                        lambda: self.cliente.photo_upload(archivo, texto_foto),
+                        f"Photo {numero} of {total}",
+                    )
                 codigo = str(getattr(resultado, "code", "") or "")
                 pk = str(getattr(resultado, "pk", "") or "")
                 hechas += 1
                 self._avisar(
-                    "log", f"Photo {numero} posted. Code: {codigo or pk}"
+                    "log", f"{que} {numero} posted. Code: {codigo or pk}"
                 )
                 self._avisar("publicada", (ruta, codigo or pk))
                 self._avisar("posthecho", (codigo, pk, 1))
@@ -3842,7 +4634,8 @@ class App:
                 break
             except Exception as error:  # noqa: BLE001 - sigue con la siguiente
                 fallidas += 1
-                self._avisar("fallas", [ruta])
+                rutas_fallidas.append(ruta)
+                motivo = self._motivo_fallo(error)
                 self._avisar(
                     "log", f"Could not post {nombre}: {mensaje_claro(error)}"
                 )
@@ -3854,18 +4647,18 @@ class App:
                 self._avisar("log", "Batch stopped by you.")
                 break
 
-            self._avisar(
-                "log", f"Pause of {minutos} minute(s) before photo {numero + 1}..."
-            )
-            extra = self._aviso_pausa(
-                "photo", numero, total, minutos, total - numero,
+            if not self._pausa_entre(
+                que.lower(), numero, total, pausa, total - numero,
                 segundos_post / numero,
-            )
-            if not self._esperar(minutos, extra):
-                self._avisar("log", "Batch stopped by you.")
+            ):
                 break
 
-        resumen = f"{hechas} of {total} photos posted."
+        if rutas_fallidas:
+            self._avisar(
+                "fallo", {"rutas": rutas_fallidas, "motivo": motivo}
+            )
+        unidad = "stories" if historias else "photos"
+        resumen = f"{hechas} of {total} {unidad} posted."
         if fallidas:
             resumen += f" {fallidas} failed."
         if self.detener.is_set():
@@ -3873,7 +4666,7 @@ class App:
         self._avisar("publicado", "")
         self._avisar("resumen", resumen)
 
-    def _publicar_carruseles(self, fotos, texto, borde, firma, posicion, minutos,
+    def _publicar_carruseles(self, fotos, texto, borde, firma, posicion, pausa,
                              carpeta, estilo=None):
         """Publica la lista en carruseles de 10 fotos como mucho.
 
@@ -3887,6 +4680,8 @@ class App:
         hechas = 0
         fallidas = 0
         fotos_hechas = 0
+        rutas_fallidas = []
+        motivo = ""
         segundos_post = 0.0
         for numero, grupo in enumerate(grupos, start=1):
             if self.detener.is_set():
@@ -3900,7 +4695,7 @@ class App:
             promedio = segundos_post / (numero - 1) if numero > 1 else 0.0
             self._aviso_avance(
                 f"Carousel {numero} of {total}: {len(grupo)} photo(s)",
-                minutos, total - numero, promedio,
+                pausa, total - numero, promedio,
             )
             archivos = []
             antes = time.time()
@@ -3938,7 +4733,8 @@ class App:
                 break
             except Exception as error:  # noqa: BLE001 - sigue con el siguiente
                 fallidas += 1
-                self._avisar("fallas", grupo)
+                rutas_fallidas.extend(grupo)
+                motivo = self._motivo_fallo(error)
                 self._avisar(
                     "log",
                     f"Could not post carousel {numero}: {mensaje_claro(error)}",
@@ -3951,18 +4747,16 @@ class App:
                 self._avisar("log", "Batch stopped by you.")
                 break
 
-            self._avisar(
-                "log",
-                f"Pause of {minutos} minute(s) before carousel {numero + 1}...",
-            )
-            extra = self._aviso_pausa(
-                "carousel", numero, total, minutos, total - numero,
+            if not self._pausa_entre(
+                "carousel", numero, total, pausa, total - numero,
                 segundos_post / numero,
-            )
-            if not self._esperar(minutos, extra):
-                self._avisar("log", "Batch stopped by you.")
+            ):
                 break
 
+        if rutas_fallidas:
+            self._avisar(
+                "fallo", {"rutas": rutas_fallidas, "motivo": motivo}
+            )
         resumen = f"{fotos_hechas} photos in {hechas} carousel(s) posted."
         if fallidas:
             resumen += f" {fallidas} carousel(s) failed."
@@ -3984,29 +4778,53 @@ class App:
             return f"about {horas} h"
         return f"about {horas} h {resto} min"
 
-    def _restante(self, minutos, pausas, promedio):
-        """Segundos que faltan en el lote: pausas y fotos que quedan."""
-        return pausas * (float(minutos) * 60 + promedio)
+    def _pausa_entre(self, que, numero, total, pausa, pausas, promedio):
+        """Espera lo que toca entre un post y el siguiente. False si Stop."""
+        segundos = self._segundos_pausa(pausa)
+        if self._pausa_es_dias(pausa):
+            self._avisar(
+                "log",
+                f"Next {que} tomorrow at {pausa['hora']:02d}:00 "
+                f"(in {self._texto_restante(segundos)})."
+            )
+        else:
+            self._avisar(
+                "log",
+                f"Pause of {pausa['valor']} minute(s) before "
+                f"{que} {numero + 1}..."
+            )
+        extra = self._aviso_pausa(
+            que, numero, total, pausa, pausas, promedio, segundos
+        )
+        if self._pausa(segundos, extra):
+            return True
+        self._avisar("log", "Batch stopped by you.")
+        return False
 
-    def _texto_lote(self, corriendo, minutos, pausas, promedio):
+    def _restante(self, pausa, pausas, promedio):
+        """Segundos que faltan en el lote: pausas y fotos que quedan."""
+        return pausas * (self._segundos_pausa(pausa) + promedio)
+
+    def _texto_lote(self, corriendo, pausa, pausas, promedio):
         """Texto del tiempo del lote, con la pausa que corre ahora."""
-        falta = corriendo + self._restante(minutos, pausas, promedio)
+        falta = corriendo + self._restante(pausa, pausas, promedio)
         return f" · batch: {self._texto_tiempo(falta)} left"
 
-    def _aviso_avance(self, etiqueta, minutos, pausas, promedio):
+    def _aviso_avance(self, etiqueta, pausa, pausas, promedio):
         """Dice qué va ahora y cuánto falta del lote."""
-        falta = self._restante(minutos, pausas, promedio)
+        falta = self._restante(pausa, pausas, promedio)
         self._avisar("avance", f"{etiqueta}  ·  {self._texto_tiempo(falta)} left")
 
-    def _aviso_pausa(self, que, numero, total, minutos, pausas, promedio):
+    def _aviso_pausa(self, que, numero, total, pausa, pausas, promedio,
+                     segundos):
         """Dice la pausa y devuelve el tiempo que falta mientras corre."""
         def extra(corriendo):
-            return self._texto_lote(corriendo, minutos, pausas - 1, promedio)
+            return self._texto_lote(corriendo, pausa, pausas - 1, promedio)
 
         self._avisar(
             "estado",
             f"Pause before {que} {numero + 1} of {total}"
-            f"{extra(float(minutos) * 60)}",
+            f"{extra(float(segundos))}",
         )
         return extra
 
@@ -4024,7 +4842,10 @@ class App:
             if restante > 0 and minutos < aviso:
                 aviso = minutos
                 resto = extra(restante) if callable(extra) else extra
-                self._avisar("estado", f"Paused. {minutos} minute(s) left{resto}")
+                self._avisar(
+                    "estado",
+                    f"Paused. {self._texto_restante(restante)} left{resto}",
+                )
         return True
 
     def _esperar(self, minutos, extra=""):
@@ -4041,7 +4862,7 @@ class App:
             return True
         while self.posts_dia >= tope:
             segundos = segundos_hasta_manana()
-            espera = self._texto_espera(segundos)
+            espera = self._texto_restante(segundos)
             self._avisar(
                 "log",
                 f"Daily limit reached ({tope} posts). The app waits {espera} "
@@ -4132,13 +4953,6 @@ class App:
             self.escribir("Post deleted.")
         self.estado("Last post deleted from Instagram.", "#2a7")
 
-    @staticmethod
-    def _texto_espera(segundos):
-        segundos = max(1, int(segundos))
-        if segundos < 60:
-            return f"{segundos} second(s)"
-        return f"{int(round(segundos / 60))} minute(s)"
-
     def _intentar(self, accion, descripcion):
         """Ejecuta la acción y reintenta si falla la red o Instagram pide esperar."""
         reintentos_red = 0
@@ -4161,7 +4975,7 @@ class App:
                 segundos = ESPERAS_RED[reintentos_red]
                 reintentos_red += 1
 
-            espera = self._texto_espera(segundos)
+            espera = self._texto_restante(segundos)
             self._avisar("log", f"{descripcion}: retry in {espera}.")
             self._avisar("estado", f"{descripcion}: retry in {espera}. Press «Stop» to cancel.")
             if not self._pausa(segundos):
@@ -4188,6 +5002,170 @@ class App:
             numeros.append(0)
         return tuple(numeros)
 
+    def _avisar_version(self, dato):
+        """Muestra la versión nueva y el botón para instalarla."""
+        self._version_nueva = str(dato.get("version") or "")
+        self._url_version = str(dato.get("url") or URL_RELEASES)
+        self._url_instalador = str(dato.get("instalador") or "")
+        self._tamano_instalador = int(dato.get("tamano") or 0)
+        if not self._version_nueva:
+            return
+        self.escribir(
+            f"SnaplyAI {self._version_nueva} is available: {self._url_version}"
+        )
+        try:
+            self.etiqueta_version.configure(
+                text=f"v{VERSION}  \u2192  {self._version_nueva}", fg=ACENTO
+            )
+            self.boton_actualizar.configure(
+                text=f"Update to {self._version_nueva}"
+            )
+            if not self.boton_actualizar.winfo_manager():
+                self.boton_actualizar.pack(side="left", padx=(8, 0))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def instalar_actualizacion(self):
+        """Baja e instala la versión nueva de SnaplyAI de GitHub."""
+        version = self._version_nueva
+        if not version or self._actualizando:
+            return
+        if self.ocupado:
+            messagebox.showinfo(
+                "Update",
+                "A post is running. Wait for it to finish, then update.",
+                parent=self.raiz,
+            )
+            return
+        if not self._url_instalador:
+            self.escribir(
+                "The release has no installer. Download it here: "
+                f"{self._url_version}"
+            )
+            messagebox.showinfo(
+                "Update",
+                "The release has no installer file.\n\n"
+                f"Open {self._url_version} and download it.",
+                parent=self.raiz,
+            )
+            try:
+                os.startfile(self._url_version)
+            except OSError:
+                pass
+            return
+        megabytes = self._tamano_instalador // (1024 * 1024)
+        tamano = f" ({megabytes} MB)" if megabytes else ""
+        if not messagebox.askyesno(
+            "Update",
+            f"Download SnaplyAI {version}{tamano} and install it?\n\n"
+            "SnaplyAI closes when the download ends, installs the new "
+            "version and opens again.",
+            parent=self.raiz,
+        ):
+            return
+        self._actualizando = True
+        self.boton_actualizar.configure(
+            state="disabled", text="Downloading..."
+        )
+        self.estado(f"Downloading SnaplyAI {version}...", "#555")
+        destino = Path(tempfile.gettempdir()) / f"SnaplyAI-Setup-{version}.exe"
+        threading.Thread(
+            target=self._bajar_actualizacion,
+            args=(self._url_instalador, destino, self._tamano_instalador),
+            daemon=True,
+        ).start()
+
+    def _bajar_actualizacion(self, url, destino, tamano):
+        """Baja el instalador a la carpeta temporal y avisa por la cola."""
+        try:
+            with requests.get(
+                url, stream=True, timeout=30,
+                headers={"User-Agent": f"SnaplyAI/{VERSION}"},
+            ) as respuesta:
+                respuesta.raise_for_status()
+                total = int(respuesta.headers.get("Content-Length") or tamano or 0)
+                bajado = 0
+                ultimo = -1
+                with open(destino, "wb") as archivo:
+                    for parte in respuesta.iter_content(chunk_size=262144):
+                        if not parte:
+                            continue
+                        archivo.write(parte)
+                        bajado += len(parte)
+                        if total:
+                            pct = bajado * 100 // total
+                            if pct != ultimo:
+                                ultimo = pct
+                                self.cola.put(
+                                    ("actualizacion", ("progreso", pct))
+                                )
+            if tamano and destino.stat().st_size != tamano:
+                raise OSError("The downloaded file is not complete.")
+        except (OSError, requests.exceptions.RequestException) as error:
+            try:
+                destino.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.cola.put(("actualizacion", ("error", str(error))))
+            return
+        self.cola.put(("actualizacion", ("listo", str(destino))))
+
+    def _atender_actualizacion(self, dato):
+        """Progreso y resultado de bajar el instalador de la versión nueva."""
+        clase, valor = dato
+        if clase == "progreso":
+            self.estado(
+                f"Downloading SnaplyAI {self._version_nueva}... {valor}%", "#555"
+            )
+            return
+        self._actualizando = False
+        self.boton_actualizar.configure(
+            state="normal", text=f"Update to {self._version_nueva}"
+        )
+        if clase == "error":
+            self.estado("The update could not be downloaded.", "#a33")
+            self.escribir(f"The update could not be downloaded: {valor}")
+            messagebox.showerror(
+                "Update",
+                "The update could not be downloaded.\n\n"
+                f"{valor}\n\nCheck the internet and try again.",
+                parent=self.raiz,
+            )
+            return
+        ruta = Path(valor)
+        if not ruta.is_file():
+            self.estado("The update could not be installed.", "#a33")
+            return
+        self._instalar_descargado(ruta)
+
+    def _instalar_descargado(self, ruta):
+        """Abre el instalador de la versión nueva y cierra la app."""
+        carpeta = (
+            Path(sys.executable).resolve().parent
+            if getattr(sys, "frozen", False)
+            else Path(__file__).resolve().parent
+        )
+        try:
+            subprocess.Popen(
+                [str(ruta), "--update", "--dest", str(carpeta)],
+                cwd=str(ruta.parent),
+            )
+        except OSError as error:
+            self.estado("The update could not be installed.", "#a33")
+            self.escribir(f"The installer could not be opened: {error}")
+            messagebox.showerror(
+                "Update",
+                f"The installer could not be opened.\n\n{error}",
+                parent=self.raiz,
+            )
+            return
+        self.escribir(
+            f"SnaplyAI {self._version_nueva} downloaded. Installing it now."
+        )
+        self.estado(f"Installing SnaplyAI {self._version_nueva}...", "#555")
+        self._saliendo = True
+        self.raiz.after(150, self._cerrar)
+
     def _revisar_version(self):
         """Mira en GitHub si hay una versión nueva. Sin red, no hace nada."""
         def consultar():
@@ -4203,8 +5181,23 @@ class App:
                 return
             if self._version_numero(nombre) <= self._version_numero(VERSION):
                 return
-            self.cola.put(("version", (nombre.lstrip("vV"),
-                                       datos.get("html_url") or URL_RELEASES)))
+            instalador, tamano = "", 0
+            for asset in datos.get("assets") or []:
+                nombre_asset = str(asset.get("name") or "")
+                if (nombre_asset.lower().endswith(".exe")
+                        and "setup" in nombre_asset.lower()):
+                    instalador = str(asset.get("browser_download_url") or "")
+                    try:
+                        tamano = int(asset.get("size") or 0)
+                    except (TypeError, ValueError):
+                        tamano = 0
+                    break
+            self.cola.put(("version", {
+                "version": nombre.lstrip("vV"),
+                "url": datos.get("html_url") or URL_RELEASES,
+                "instalador": instalador,
+                "tamano": tamano,
+            }))
 
         threading.Thread(target=consultar, daemon=True).start()
 
@@ -4256,14 +5249,9 @@ class App:
                 "SnaplyAI: the AI text of the new photos is ready."
             )
         elif tipo == "version":
-            nombre, enlace = dato
-            self.escribir(f"SnaplyAI {nombre} is available: {enlace}")
-            try:
-                self.etiqueta_version.configure(
-                    text=f"v{VERSION}  \u2192  {nombre}", fg=ACENTO
-                )
-            except (tk.TclError, AttributeError):
-                pass
+            self._avisar_version(dato)
+        elif tipo == "actualizacion":
+            self._atender_actualizacion(dato)
         elif tipo == "publicada":
             ruta, codigo = dato
             self._marcar_publicadas([ruta], codigo)
@@ -4292,14 +5280,21 @@ class App:
                     f"\n{fallidas} photo(s) failed. Press «Publish» to try again."
                 )
             self._aviso_fin(aviso)
+        elif tipo == "fallo":
+            self._registrar_fallo(dato)
         elif tipo == "fallas":
             self._marcar_fallidas(dato)
         elif tipo == "sesion":
-            if dato == "caducada":
+            valor, fotos = dato if isinstance(dato, tuple) else (dato, [])
+            if valor == "caducada":
                 texto = (
                     "Instagram closed the session. Nothing was posted. Press "
                     "«Connect» with your user and password, and then press "
                     "«Publish» again."
+                )
+                motivo = (
+                    "Session expired. Press «Connect» with your user and "
+                    "password, then retry."
                 )
             else:
                 texto = (
@@ -4307,8 +5302,9 @@ class App:
                     "Nothing was posted. Check the internet and press "
                     "«Publish» again."
                 )
+                motivo = "No internet connection. Check the internet, then retry."
             self.escribir(texto)
-            self.estado("The batch did not start. Check the session.", "#a33")
+            self._registrar_fallo({"rutas": list(fotos), "motivo": motivo})
             messagebox.showwarning("Session", texto)
         elif tipo == "error":
             self.estado("The action could not be completed.", "#a33")
@@ -4323,6 +5319,13 @@ class App:
             self.estado("The post was not deleted.", "#a33")
         elif tipo == "dos_pasos":
             self.raiz.after(120, self._pedir_codigo)
+        elif tipo == "tray":
+            if dato == "abrir":
+                self._mostrar_ventana()
+            else:
+                self._salir_desde_tray()
+        elif tipo == "mostrar":
+            self._mostrar_ventana()
         elif tipo == "libre":
             self._poner_ocupado(False)
 
@@ -4445,6 +5448,8 @@ def barra_titulo_oscuro(raiz):
 
 
 CANDADO = None
+EVENTO = None
+EVENTO_MOSTRAR = "Local\\SnaplyAI_mostrar"
 
 
 def tomar_turno():
@@ -4474,8 +5479,44 @@ def tomar_turno():
     return candado
 
 
+def crear_evento_mostrar():
+    """Evento que despierta a la copia abierta cuando se abre otra."""
+    global EVENTO
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateEventW.restype = ctypes.c_void_p
+        kernel32.CreateEventW.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_wchar_p
+        ]
+        EVENTO = kernel32.CreateEventW(None, 0, 0, EVENTO_MOSTRAR)
+    except (OSError, AttributeError):
+        EVENTO = None
+
+
+def avisar_mostrar():
+    """Pide a la copia abierta que muestre su ventana."""
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenEventW.restype = ctypes.c_void_p
+        kernel32.OpenEventW.argtypes = [
+            ctypes.c_uint, ctypes.c_int, ctypes.c_wchar_p
+        ]
+        kernel32.SetEvent.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        evento = kernel32.OpenEventW(0x0002, 0, EVENTO_MOSTRAR)
+    except (OSError, AttributeError):
+        return False
+    if not evento:
+        return False
+    try:
+        kernel32.SetEvent(evento)
+    finally:
+        kernel32.CloseHandle(evento)
+    return True
+
+
 def traer_al_frente():
-    """Sube al frente la ventana de la copia que ya esta abierta."""
+    """Sube al frente la ventana de la copia abierta, si no responde."""
     try:
         user32 = ctypes.windll.user32
         user32.FindWindowW.restype = ctypes.c_void_p
@@ -4483,32 +5524,15 @@ def traer_al_frente():
         user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
         user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
         user32.BringWindowToTop.argtypes = [ctypes.c_void_p]
-        ventana = user32.FindWindowW(None, "Publish photos to Instagram")
+        ventana = user32.FindWindowW(None, "SnaplyAI")
         if not ventana:
             return False
-        if user32.IsIconic(ventana):
-            user32.ShowWindow(ventana, 9)  # SW_RESTORE: la saca de la barra
+        user32.ShowWindow(ventana, 9)  # SW_RESTORE: la muestra y la sube
         user32.BringWindowToTop(ventana)
         user32.SetForegroundWindow(ventana)
     except (OSError, AttributeError):
         return False
     return True
-
-
-def avisar_ya_abierta():
-    """Sube al frente la copia abierta y dice que ya hay una."""
-    traer_al_frente()
-    try:
-        ctypes.windll.user32.MessageBoxW(
-            None,
-            "The app is already open.\n\n"
-            "Use that window. You cannot open two copies, because the "
-            "folder watch in both could post the same photo twice.",
-            "Publish photos to Instagram",
-            0x40,  # icono de informacion
-        )
-    except (OSError, AttributeError):
-        pass
 
 
 def entregar_a_la_abierta(rutas):
@@ -4529,11 +5553,12 @@ def main():
             argumento for argumento in sys.argv[1:]
             if Path(argumento).suffix.lower() in SUFIJOS
         ]
-        if iniciales and entregar_a_la_abierta(iniciales):
+        if iniciales:
+            entregar_a_la_abierta(iniciales)
+        if not avisar_mostrar():
             traer_al_frente()
-            return
-        avisar_ya_abierta()
         return
+    crear_evento_mostrar()
     raiz = None
     if TkinterDnD is not None:
         try:

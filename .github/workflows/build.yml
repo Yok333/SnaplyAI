@@ -54,6 +54,7 @@ jobs:
           --add-data "assets/local_ai;assets/local_ai"
           --hidden-import caption_window --hidden-import captionai
           --collect-all tkinterdnd2 --collect-all pillow_heif
+          --collect-all pystray
           publicar_instagram.py
 
       - name: Build the installer

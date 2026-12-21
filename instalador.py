@@ -17,7 +17,7 @@ import winreg
 from pathlib import Path
 
 APP = "SnaplyAI"
-VERSION = "2.2"
+VERSION = "2.3"
 EXE_APP = "SnaplyAI.exe"
 EXE_QUITAR = "Uninstall SnaplyAI.exe"
 ARCHIVOS = (
@@ -308,6 +308,62 @@ class Ventana:
             self.estado.configure(text=f"Could not open {APP}: {error}")
 
 
+def app_abierta():
+    """True si SnaplyAI está corriendo en este usuario."""
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenMutexW.restype = ctypes.c_void_p
+        kernel32.OpenMutexW.argtypes = [
+            ctypes.c_uint, ctypes.c_int, ctypes.c_wchar_p
+        ]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        handle = kernel32.OpenMutexW(0x00100000, 0, "Local\\SnaplyAI")
+    except (OSError, AttributeError):
+        return False
+    if not handle:
+        return False
+    kernel32.CloseHandle(handle)
+    return True
+
+
+def esperar_cierre_app(segundos=20):
+    """Espera a que la app se cierre para poder copiar los archivos."""
+    fin = time.time() + segundos
+    while time.time() < fin:
+        if not app_abierta():
+            return True
+        time.sleep(0.3)
+    return not app_abierta()
+
+
+def aviso(titulo, texto, error=False):
+    """Cartel de Windows, sin ventana propia."""
+    try:
+        ctypes.windll.user32.MessageBoxW(
+            None, texto, titulo, 0x10 if error else 0x40
+        )
+    except (OSError, AttributeError):
+        pass
+
+
+def actualizar_silencioso(destino=None):
+    """Instala la versión nueva sin ventana y abre la app otra vez."""
+    esperar_cierre_app()
+    destino = destino or carpeta_app()
+    try:
+        instalar(destino, acceso_escritorio=False)
+    except OSError as error:
+        aviso("SnaplyAI update", f"Could not install the update: {error}", True)
+        return 1
+    exe = destino / EXE_APP
+    try:
+        subprocess.Popen([str(exe)], cwd=str(destino))
+    except OSError as error:
+        aviso("SnaplyAI update", f"Could not open {APP}: {error}", True)
+        return 1
+    return 0
+
+
 def es_desinstalacion():
     if "--uninstall" in sys.argv:
         return True
@@ -321,6 +377,15 @@ def main():
         if destino is not None:
             borrar_cuando_cierre(destino)
         return
+    if "--update" in sys.argv:
+        destino = None
+        if "--dest" in sys.argv:
+            indice = sys.argv.index("--dest") + 1
+            if indice < len(sys.argv):
+                candidato = Path(sys.argv[indice])
+                if candidato.is_absolute():
+                    destino = candidato
+        sys.exit(actualizar_silencioso(destino))
     Ventana(es_desinstalacion())
 
 

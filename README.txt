@@ -61,6 +61,9 @@ You have three ways:
    on the preview. You can also drop a whole folder.
 3. Press "Choose folder" and pick a folder. The app adds all the photos in
    it and starts watching it.
+4. Press "Add folder" and pick a folder. The app adds all the photos in it
+   to the list, and that folder becomes the watched folder. It does not
+   change how you post.
 
 "Watch folder for new photos" turns on by itself when you choose a folder.
 The app follows the folder of the photos you add: when you add photos from
@@ -127,7 +130,25 @@ Post
      carousels. The text is the same for every carousel.
    - "One photo per post": each photo goes alone, with a pause between
      them.
-   - "Story: only the first photo".
+   - "Story: only the first photo". With "day(s)" in the pause and several
+     photos in the list, the app posts one story each day instead.
+
+Next to "Pause" there is a list: "minute(s)" or "day(s)".
+
+- "minute(s)": a photo goes, and the app waits that number of minutes
+  before the next one.
+- "day(s)": the app posts one thing each day, and the rest waits for the
+  next day. With "One photo per post" it posts one photo each day; with
+  "Carousel" it posts a carousel of up to 10 photos each day; with "Story"
+  it posts one story each day, also with several photos in the list. Below
+  the pause it says "One post each day at" and the hour, from 0 to 23.
+
+With "day(s)", the next post goes the next day at that hour, and so on.
+The batch needs the app open: you can keep it in the tray. If you close
+SnaplyAI completely, the batch stops and the photos that are left stay in
+the list. "Activity" says when the next one goes, the top of the window
+shows the time that is left, and "Stop" cancels the wait.
+
 3. Press "Publish". The app shows the review window first (see below).
 4. Look at the review and press "Post".
 
@@ -143,11 +164,19 @@ from. If Windows does
 not show the notification, "Activity" tells you, and the sound and the message
 come anyway.
 
-If a photo fails, the app does not take it out of the list. It puts "(failed)"
-in front of the name, in red, and says how many failed, for example "2 photo(s)
-failed. Press «Publish» to try again." Press "Publish" again: the app posts only
-the photos that are still in the list, so it tries the failed ones another time.
-The marks go away when a new post starts.
+If a post fails (no internet, or Instagram closed the session), the app does
+not take the photo out of the list. It puts "(failed)" in front of the name,
+in red, shows a red bar at the top of the window, and shows a Windows
+notification with the reason, for example "2 photo(s) failed to post. No
+internet connection. Check the internet, then retry."
+
+The bar has two buttons. "Retry failed" posts the failed photos again, and
+"Dismiss" hides the bar and the marks. If the session expired, press
+"Connect" first. The marks also go away when a new post starts.
+
+If the auto post fails, the photo stays in the watched folder. The bar says
+"Auto post failed: foto.jpg." and "Retry failed" tries it again. The app
+remembers the failed auto post when you close and open it again.
 
 While a batch runs, the window says which photo goes and the time that is
 left, for example "Photo 4 of 10: playa.jpg · about 35 min left". In a pause it
@@ -182,6 +211,45 @@ Press "Stop" to cancel the wait. The photos stay in the list.
 
 Instagram blocks accounts that post a lot. 20 posts a day is already a lot:
 for a normal account, use 3 to 5.
+
+
+The tray, next to the clock
+----------------------------
+When you press the X, SnaplyAI asks what to do:
+
+- "Keep running in the background": the window hides and the app goes on in
+  the tray, next to the clock. The auto post and the folder watch go on.
+- "Close completely": the app closes, as before.
+- "Cancel": the window stays open.
+
+The icon of the app stays next to the clock, at the right of the taskbar. If
+Windows hides it, press the small arrow to see it.
+
+- Click the icon (or double-click it) to open the window again.
+- Right-click the icon and choose "Exit" to close SnaplyAI for good.
+
+Under the Backup and Restore buttons there is the box "Minimize to the tray".
+When it is ticked, the minimize button of the window also sends the app to
+the tray.
+
+Auto post: one photo on the days you pick
+-----------------------------------------
+In the PUBLISH block, tick "Auto post", set the hour and tick the days of the
+week. For example, Mon, Wed and Fri, to post about three times a week.
+
+On each ticked day, the app takes the first photo of the watched folder
+("Choose folder", in the PHOTOS block) that was not posted before. It uses
+the text, the border, the signature and the hashtags of the panel, the same
+as "Publish". The photo goes out alone: the review window does not open.
+
+It posts at the hour you set, with up to 59 minutes of variation, and the
+minute is always the same for that day. It posts one photo at most on each
+ticked day. If the watched folder has no new photo, or the app is closed at
+that time, it does not post that day; "Activity" says when the folder is
+empty. Keep the app open and connected.
+
+The line under the days says when the next auto post is, for example "Next
+auto post: Wed 16 Dec, 10:23".
 
 
 Delete the last post
@@ -431,14 +499,25 @@ From a terminal:
     "SnaplyAI.exe" "C:\photos\one.jpg" "C:\photos\two.jpg"
 
 
+Update SnaplyAI
+---------------
+When there is a newer version on GitHub, the version at the top of the
+window changes (for example "v2.3 → 2.4") and a button "Update to 2.4"
+appears next to it. Press the button and confirm: the app downloads the
+installer, closes, installs the new version in the same folder and opens
+again. If the installer is an older one, it opens its window: press
+"Install". Your photos, texts and settings stay in the "datos" folder.
+
+
 One copy at a time
 ------------------
-You can open only one copy of the app. If you open a second one, the app
-brings the open window to the front, says that it is already open, and closes
-the second copy. Two copies would watch the same folder and could post the
-same photo twice.
+You can open only one copy of the app. If you open a second one, the open
+window comes to the front, and the second copy closes. This works also when
+the open window is minimized or in the tray. Two copies would watch the same
+folder and could post the same photo twice.
 
-If the open window is in the task bar, it comes back to the screen.
+In the tray, SnaplyAI first adds its icon. If the icon cannot be added, the
+window stays open.
 
 If you use the Lightroom plugin while the app is open, the second copy gives
 its photos to the open window. The app adds them to the list and says so in

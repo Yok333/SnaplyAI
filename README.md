@@ -9,7 +9,7 @@ Publish photos to Instagram from Windows, with a white border and your signature
 <p align="center"><i>The SnaplyAI window: your photos, the preview with the white border
 and the signature, the text of the post, and the publish options.</i></p>
 
-Current version: **2.2**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
+Current version: **2.3**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
 version at the top of the window, and tells you when a newer one is on GitHub.
 
 ## Download and install
@@ -46,6 +46,20 @@ new programs that few people have downloaded yet.
   with any OpenAI-compatible API. Press the caption and it goes to the text box.
 - Publish to your profile or to your stories, one photo after another, with a
   pause between them.
+- Auto post: tick the days of the week and an hour, and SnaplyAI posts one
+  photo from the watched folder on each of those days, by itself.
+- One photo, one carousel or one story each day: choose "day(s)" next to
+  Pause and the hour. SnaplyAI posts one thing a day from the list.
+- Add folder: put every photo of a folder in the list with one click.
+- Update from the app: when a newer version is on GitHub, a button "Update to
+  X" next to the version downloads and installs it, and opens the new
+  version.
+- If a post fails (no internet or session expired), SnaplyAI shows a Windows
+  notification and a red bar in the window, with "Retry failed" and
+  "Dismiss".
+- The tray, next to the clock: when you close the window, SnaplyAI asks if
+  it closes completely or keeps running in the background, with the auto
+  post and the folder watch on.
 - Save the list and the text, so you can continue later.
 - Lightroom Classic plugin, to send the selected photo to SnaplyAI.
 
