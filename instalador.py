@@ -17,11 +17,11 @@ import winreg
 from pathlib import Path
 
 APP = "SnaplyAI"
-VERSION = "2.3"
+VERSION = "2.4"
 EXE_APP = "SnaplyAI.exe"
 EXE_QUITAR = "Uninstall SnaplyAI.exe"
 ARCHIVOS = (
-    "SnaplyAI.exe", "icono.ico", "logo.png", "logo_marca.png", "README.txt"
+    "SnaplyAI.exe", "icono.ico", "logo.png", "README.txt"
 )
 CLAVE_DESINSTALACION = (
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SnaplyAI"

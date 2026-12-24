@@ -1,0 +1,3354 @@
+"""Pruebas fijas de SnaplyAI: efectos, ajustes, borradores viejos, estilos,
+export, ventana de exportar, Deshacer, publicar, auto post, actualizacion y
+copias automaticas.
+
+Solo usa Python, Pillow y tkinter. La ventana principal queda oculta y los
+datos van a una carpeta temporal: no se toca nada real de la app.
+Se ejecuta desde la carpeta del proyecto:
+
+    python pruebas.py
+"""
+
+import hashlib
+import json
+import queue
+import random
+import shutil
+import sys
+import tempfile
+import traceback
+import unittest
+import zipfile
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import tkinter as tk
+from tkinter import ttk
+
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import publicar_instagram as pi  # noqa: E402
+
+EFECTOS_ESPERADOS = [
+    "vineta", "grano", "resplandor", "fuga_luz", "split_toning",
+    "tilt_shift", "aberracion", "orton", "duotono", "polvo",
+    "color_pop", "prisma", "vhs",
+]
+AJUSTES_ESPERADOS = [
+    "brillo", "contraste", "luces", "sombras", "negros", "saturacion",
+    "vibrance", "temperatura", "tinte", "matiz", "nitidez", "claridad",
+    "dehaze", "ruido",
+]
+CLAVES_EDICION = {
+    "giro", "voltear", "enderezar", "perspectiva", "relacion", "filtro",
+    "zoom", "centro_x", "centro_y", "ajustes", "efectos", "tono_sombras",
+    "tono_luces", "duo_negro", "duo_claro", "pop_color", "fuga_color",
+    "bokeh", "suavizar_piel",
+}
+CLAVES_MARCO = {
+    "borde_blanco", "borde_color", "borde_grosor", "polaroid", "fondo",
+    "firma_activa", "firma", "posicion", "firma_tamano", "firma_letra",
+    "firma_opacidad", "firma_logo_activo", "firma_logo",
+}
+
+_foto_base = None
+
+
+def foto_prueba():
+    """Foto con degradado, bloques de color y ruido, para que todo se note."""
+    global _foto_base
+    if _foto_base is None:
+        ancho, alto = 320, 240
+        imagen = Image.new("RGB", (ancho, alto))
+        for y in range(alto):
+            for x in range(ancho):
+                imagen.putpixel(
+                    (x, y),
+                    (int(255 * x / ancho), int(255 * y / alto),
+                     200 - int(180 * x / ancho)),
+                )
+        dibujo = ImageDraw.Draw(imagen)
+        for i in range(12):
+            x = (i * 23) % (ancho - 40)
+            y = (i * 37) % (alto - 30)
+            dibujo.rectangle(
+                (x, y, x + 35, y + 25),
+                fill=((i * 70) % 256, (i * 120 + 40) % 256, (i * 190 + 80) % 256),
+            )
+        azar = random.Random(5)
+        for _ in range(600):
+            x, y = azar.randrange(ancho), azar.randrange(alto)
+            imagen.putpixel(
+                (x, y), (azar.randrange(256), azar.randrange(256),
+                         azar.randrange(256))
+            )
+        _foto_base = imagen
+    return _foto_base.copy()
+
+
+def bytes_de(imagen):
+    return imagen.tobytes()
+
+
+class PruebaEfectos(unittest.TestCase):
+    """Los 13 efectos creativos de la vista previa."""
+
+    def test_lista_de_efectos(self):
+        self.assertEqual(list(pi.EFECTOS_DEFECTO), EFECTOS_ESPERADOS)
+        self.assertEqual(len(pi.EFECTOS_DEFECTO), 13)
+        for quitado in ("movimiento", "espejo", "poster"):
+            self.assertNotIn(quitado, pi.EFECTOS_DEFECTO)
+
+    def test_todo_en_cero_deja_la_foto_igual(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        self.assertEqual(
+            bytes_de(pi.aplicar_efectos(imagen, pi.EFECTOS_DEFECTO)), base
+        )
+        self.assertEqual(bytes_de(pi.aplicar_efectos(imagen, None)), base)
+        self.assertEqual(bytes_de(pi.aplicar_efectos(imagen, {})), base)
+        self.assertEqual(bytes_de(pi.aplicar_efectos(imagen, "mal")), base)
+
+    def test_cada_efecto_cambia_la_foto(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        for clave in EFECTOS_ESPERADOS:
+            with self.subTest(efecto=clave):
+                salida = pi.aplicar_efectos(imagen, {clave: 100})
+                self.assertEqual(salida.size, imagen.size)
+                self.assertEqual(salida.mode, "RGB")
+                self.assertNotEqual(bytes_de(salida), base)
+
+    def test_los_tres_efectos_quitados_no_hacen_nada(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        for clave in ("movimiento", "espejo", "poster", "inventado"):
+            with self.subTest(clave=clave):
+                salida = pi.aplicar_efectos(imagen, {clave: 100})
+                self.assertEqual(bytes_de(salida), base)
+
+    def test_valores_fuera_de_rango(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        cien = bytes_de(pi.aplicar_efectos(imagen, {"vineta": 100}))
+        self.assertEqual(
+            bytes_de(pi.aplicar_efectos(imagen, {"vineta": 500})), cien
+        )
+        self.assertEqual(
+            bytes_de(pi.aplicar_efectos(imagen, {"vineta": -50})), base
+        )
+        self.assertEqual(
+            bytes_de(pi.aplicar_efectos(imagen, {"vineta": "mal"})), base
+        )
+
+    def test_todos_los_efectos_juntos(self):
+        imagen = foto_prueba()
+        salida = pi.aplicar_efectos(
+            imagen, {clave: 100 for clave in EFECTOS_ESPERADOS}
+        )
+        self.assertEqual(salida.size, imagen.size)
+        self.assertEqual(salida.mode, "RGB")
+        self.assertNotEqual(bytes_de(salida), bytes_de(imagen))
+
+    def test_colores_de_efecto(self):
+        self.assertEqual(set(pi.COLORES_EFECTO), set(pi.TITULOS_COLOR_EFECTO))
+        self.assertEqual(pi.COLORES_EFECTO["tono_sombras"], pi.TONO_SOMBRAS_DEFECTO)
+        self.assertEqual(pi.COLORES_EFECTO["tono_luces"], pi.TONO_LUCES_DEFECTO)
+        self.assertEqual(pi.COLORES_EFECTO["duo_negro"], pi.DUO_NEGRO_DEFECTO)
+        self.assertEqual(pi.COLORES_EFECTO["duo_claro"], pi.DUO_CLARO_DEFECTO)
+        self.assertEqual(pi.COLORES_EFECTO["pop_color"], pi.POP_COLOR_DEFECTO)
+        self.assertEqual(pi.COLORES_EFECTO["fuga_color"], pi.FUGA_COLOR_DEFECTO)
+        for clave, color in pi.COLORES_EFECTO.items():
+            with self.subTest(color=clave):
+                self.assertRegex(color, r"^#[0-9a-f]{6}$")
+
+
+class PruebaAjustes(unittest.TestCase):
+    """Los 14 ajustes de luz y color."""
+
+    def test_lista_de_ajustes(self):
+        self.assertEqual(list(pi.AJUSTES_DEFECTO), AJUSTES_ESPERADOS)
+        self.assertEqual(len(pi.AJUSTES_DEFECTO), 14)
+
+    def test_todo_en_cero_deja_la_foto_igual(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        self.assertEqual(
+            bytes_de(pi.aplicar_ajustes(imagen, pi.AJUSTES_DEFECTO)), base
+        )
+        self.assertEqual(bytes_de(pi.aplicar_ajustes(imagen, None)), base)
+        self.assertEqual(bytes_de(pi.aplicar_ajustes(imagen, {})), base)
+        self.assertEqual(bytes_de(pi.aplicar_ajustes(imagen, "mal")), base)
+
+    def test_cada_ajuste_cambia_la_foto(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        for clave in AJUSTES_ESPERADOS:
+            with self.subTest(ajuste=clave, valor=60):
+                salida = pi.aplicar_ajustes(imagen, {clave: 60})
+                self.assertEqual(salida.size, imagen.size)
+                self.assertEqual(salida.mode, "RGB")
+                self.assertNotEqual(bytes_de(salida), base)
+        for clave in AJUSTES_ESPERADOS:
+            with self.subTest(ajuste=clave, valor=-60):
+                salida = pi.aplicar_ajustes(imagen, {clave: -60})
+                if clave == "ruido":
+                    # Quitar ruido solo funciona hacia la derecha.
+                    self.assertEqual(bytes_de(salida), base)
+                else:
+                    self.assertNotEqual(bytes_de(salida), base)
+
+    def test_valores_fuera_de_rango(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        maximo = bytes_de(pi.aplicar_ajustes(imagen, {"brillo": 100}))
+        minimo = bytes_de(pi.aplicar_ajustes(imagen, {"brillo": -100}))
+        self.assertEqual(
+            bytes_de(pi.aplicar_ajustes(imagen, {"brillo": 500})), maximo
+        )
+        self.assertEqual(
+            bytes_de(pi.aplicar_ajustes(imagen, {"brillo": -500})), minimo
+        )
+        self.assertEqual(
+            bytes_de(pi.aplicar_ajustes(imagen, {"brillo": "mal"})), base
+        )
+
+    def test_auto_luz(self):
+        imagen = foto_prueba()
+        brillo, contraste = pi._auto_luz(imagen)
+        self.assertIsInstance(brillo, int)
+        self.assertIsInstance(contraste, int)
+        self.assertGreaterEqual(brillo, -100)
+        self.assertLessEqual(brillo, 100)
+        self.assertGreaterEqual(contraste, -100)
+        self.assertLessEqual(contraste, 100)
+
+
+class PruebaBorradoresViejos(unittest.TestCase):
+    """Lectura de borradores de versiones viejas y valores seguros."""
+
+    def test_borrador_vacio_o_raro(self):
+        for datos in (None, {}, "mal", [], 7):
+            with self.subTest(datos=datos):
+                edicion = pi.normalizar_edicion(datos)
+                self.assertEqual(set(edicion), CLAVES_EDICION)
+                self.assertEqual(edicion["giro"], 0)
+                self.assertEqual(edicion["voltear"], False)
+                self.assertEqual(edicion["enderezar"], 0)
+                self.assertEqual(edicion["perspectiva"], 0)
+                self.assertEqual(edicion["relacion"], "Original")
+                self.assertEqual(edicion["filtro"], "None")
+                self.assertEqual(edicion["zoom"], 1.0)
+                self.assertEqual(edicion["centro_x"], 0.5)
+                self.assertEqual(edicion["centro_y"], 0.5)
+                self.assertEqual(edicion["bokeh"], 0)
+                self.assertEqual(edicion["suavizar_piel"], 0)
+                self.assertEqual(list(edicion["ajustes"]), AJUSTES_ESPERADOS)
+                self.assertTrue(all(v == 0 for v in edicion["ajustes"].values()))
+                self.assertEqual(list(edicion["efectos"]), EFECTOS_ESPERADOS)
+                self.assertTrue(all(v == 0 for v in edicion["efectos"].values()))
+                self.assertEqual(edicion["tono_sombras"], pi.TONO_SOMBRAS_DEFECTO)
+                self.assertEqual(edicion["tono_luces"], pi.TONO_LUCES_DEFECTO)
+                self.assertEqual(edicion["duo_negro"], pi.DUO_NEGRO_DEFECTO)
+                self.assertEqual(edicion["duo_claro"], pi.DUO_CLARO_DEFECTO)
+                self.assertEqual(edicion["pop_color"], pi.POP_COLOR_DEFECTO)
+                self.assertEqual(edicion["fuga_color"], pi.FUGA_COLOR_DEFECTO)
+
+    def test_borrador_viejo_con_efectos_quitados(self):
+        viejo = {
+            "filtro": "Sepia",
+            "giro": 450,
+            "voltear": 1,
+            "enderezar": 99,
+            "perspectiva": -999,
+            "relacion": "3:2",
+            "zoom": 9,
+            "centro_x": 5,
+            "centro_y": -3,
+            "ajustes": {"brillo": 150, "contraste": -150, "raro": 5},
+            "efectos": {
+                "movimiento": 100, "espejo": 80, "poster": 60,
+                "vineta": 50, "prisma": 500, "raro": 70,
+            },
+            "tono_sombras": "rojo",
+            "tono_luces": "#ABCDEF",
+            "duo_negro": "#123456",
+            "duo_claro": "zzz",
+            "pop_color": "#GGGGGG",
+            "fuga_color": "#010203",
+            "bokeh": 200,
+            "suavizar_piel": -4,
+        }
+        # Así se lee de un borrador guardado en JSON.
+        datos = json.loads(json.dumps(viejo))
+        edicion = pi.normalizar_edicion(datos)
+        self.assertEqual(set(edicion), CLAVES_EDICION)
+        self.assertEqual(edicion["filtro"], "Sepia")
+        self.assertEqual(edicion["giro"], 90)
+        self.assertIs(edicion["voltear"], True)
+        self.assertEqual(edicion["enderezar"], 15)
+        self.assertEqual(edicion["perspectiva"], -100)
+        self.assertEqual(edicion["relacion"], "Original")
+        self.assertEqual(edicion["zoom"], 3.0)
+        self.assertEqual(edicion["centro_x"], 0.8333)
+        self.assertEqual(edicion["centro_y"], 0.1667)
+        self.assertEqual(edicion["ajustes"]["brillo"], 100)
+        self.assertEqual(edicion["ajustes"]["contraste"], -100)
+        self.assertNotIn("raro", edicion["ajustes"])
+        self.assertEqual(list(edicion["efectos"]), EFECTOS_ESPERADOS)
+        for quitado in ("movimiento", "espejo", "poster", "raro"):
+            self.assertNotIn(quitado, edicion["efectos"])
+        self.assertEqual(edicion["efectos"]["vineta"], 50)
+        self.assertEqual(edicion["efectos"]["prisma"], 100)
+        self.assertEqual(edicion["tono_sombras"], pi.TONO_SOMBRAS_DEFECTO)
+        self.assertEqual(edicion["tono_luces"], "#abcdef")
+        self.assertEqual(edicion["duo_negro"], "#123456")
+        self.assertEqual(edicion["duo_claro"], pi.DUO_CLARO_DEFECTO)
+        self.assertEqual(edicion["pop_color"], pi.POP_COLOR_DEFECTO)
+        self.assertEqual(edicion["fuga_color"], "#010203")
+        self.assertEqual(edicion["bokeh"], 100)
+        self.assertEqual(edicion["suavizar_piel"], 0)
+
+    def test_giros_y_valores_extremos(self):
+        self.assertEqual(pi.normalizar_edicion({"giro": -90})["giro"], 270)
+        self.assertEqual(pi.normalizar_edicion({"giro": 360})["giro"], 0)
+        self.assertEqual(pi.normalizar_edicion({"giro": 720})["giro"], 0)
+        self.assertEqual(pi.normalizar_edicion({"zoom": 0.2})["zoom"], 1.0)
+        self.assertEqual(pi.normalizar_edicion({"zoom": 2.555})["zoom"], 2.56)
+        self.assertEqual(pi.normalizar_edicion({"enderezar": -99})["enderezar"], -15)
+        self.assertEqual(pi.normalizar_edicion({"perspectiva": 999})["perspectiva"], 100)
+        self.assertEqual(
+            pi.normalizar_edicion({"relacion": "9:16"})["relacion"], "9:16"
+        )
+        self.assertEqual(pi.normalizar_edicion({"filtro": "Noir"})["filtro"], "Noir")
+        self.assertEqual(
+            pi.normalizar_edicion({"filtro": "No existe"})["filtro"], "None"
+        )
+        self.assertEqual(
+            pi.normalizar_edicion({"bokeh": -5})["bokeh"], 0
+        )
+        self.assertEqual(
+            pi.normalizar_edicion({"suavizar_piel": 300})["suavizar_piel"], 100
+        )
+
+    def test_tipos_raros_de_borrador(self):
+        edicion = pi.normalizar_edicion({
+            "giro": "90",
+            "ajustes": {"brillo": "50", "contraste": None},
+            "efectos": {"vineta": 30.6},
+            "centro_x": "no es número",
+            "ajustes_extra": {"x": 1},
+        })
+        self.assertEqual(edicion["giro"], 90)
+        self.assertEqual(edicion["ajustes"]["brillo"], 50)
+        self.assertEqual(edicion["ajustes"]["contraste"], 0)
+        self.assertEqual(edicion["efectos"]["vineta"], 31)
+        self.assertEqual(edicion["centro_x"], 0.5)
+        edicion = pi.normalizar_edicion({"ajustes": "mal", "efectos": [1, 2]})
+        self.assertTrue(all(v == 0 for v in edicion["ajustes"].values()))
+        self.assertTrue(all(v == 0 for v in edicion["efectos"].values()))
+
+    def test_borrador_valido_se_conserva(self):
+        valido = {
+            "giro": 270, "voltear": True, "enderezar": 4, "perspectiva": 20,
+            "relacion": "4:5", "filtro": "Warm", "zoom": 1.5,
+            "centro_x": 0.4, "centro_y": 0.6,
+            "ajustes": {
+                "brillo": 10, "contraste": -20, "luces": 30, "sombras": -10,
+                "negros": 5, "saturacion": 15, "vibrance": 25, "temperatura": -8,
+                "tinte": 6, "matiz": 12, "nitidez": 40, "claridad": 18,
+                "dehaze": 22, "ruido": 35,
+            },
+            "efectos": {"vineta": 20, "prisma": 45, "vhs": 15},
+            "tono_sombras": "#112233", "tono_luces": "#445566",
+            "duo_negro": "#010203", "duo_claro": "#fafafa",
+            "pop_color": "#ff0000", "fuga_color": "#00ff00",
+            "bokeh": 30, "suavizar_piel": 40,
+        }
+        edicion = pi.normalizar_edicion(valido)
+        for clave in ("giro", "voltear", "enderezar", "perspectiva", "relacion",
+                      "filtro", "zoom", "centro_x", "centro_y", "tono_sombras",
+                      "tono_luces", "duo_negro", "duo_claro", "pop_color",
+                      "fuga_color", "bokeh", "suavizar_piel"):
+            with self.subTest(clave=clave):
+                self.assertEqual(edicion[clave], valido[clave])
+        self.assertEqual(edicion["ajustes"], valido["ajustes"])
+        for clave, valor in valido["efectos"].items():
+            self.assertEqual(edicion["efectos"][clave], valor)
+
+
+class PruebaEstilos(unittest.TestCase):
+    """Estilos guardados: edición, marco, color y firma."""
+
+    def test_estilo_viejo_solo_cambia_la_edicion(self):
+        viejo = {"filtro": "Sepia", "efectos": {"vineta": 40}, "giro": 90}
+        estilo = pi.normalizar_estilo(json.loads(json.dumps(viejo)))
+        self.assertEqual(set(estilo), {"edicion", "marco"})
+        self.assertIsNone(estilo["marco"])
+        self.assertEqual(set(estilo["edicion"]), CLAVES_EDICION)
+        self.assertEqual(estilo["edicion"]["filtro"], "Sepia")
+        self.assertEqual(estilo["edicion"]["giro"], 90)
+        self.assertEqual(estilo["edicion"]["efectos"]["vineta"], 40)
+        self.assertEqual(estilo["edicion"]["efectos"]["prisma"], 0)
+
+    def test_estilo_con_marco_y_firma(self):
+        estilo = pi.normalizar_estilo({
+            "edicion": {
+                "filtro": "Vivid", "relacion": "1:1",
+                "efectos": {"prisma": 60, "color_pop": 20},
+                "tono_sombras": "#aabbcc",
+            },
+            "marco": {
+                "borde_blanco": False, "borde_color": "#112233",
+                "borde_grosor": 45, "polaroid": True, "fondo": "Blurred photo",
+                "firma_activa": True, "firma": "  Ana  ",
+                "posicion": "Arriba izquierda", "firma_tamano": "Large",
+                "firma_letra": "Georgia", "firma_opacidad": 0.6,
+                "firma_logo_activo": True,
+                "firma_logo": r"C:\fotos\firma.png",
+            },
+        })
+        self.assertEqual(estilo["edicion"]["filtro"], "Vivid")
+        self.assertEqual(estilo["edicion"]["relacion"], "1:1")
+        self.assertEqual(estilo["edicion"]["efectos"]["prisma"], 60)
+        self.assertEqual(estilo["edicion"]["tono_sombras"], "#aabbcc")
+        marco = estilo["marco"]
+        self.assertEqual(set(marco), CLAVES_MARCO)
+        self.assertIs(marco["borde_blanco"], False)
+        self.assertEqual(marco["borde_color"], "#112233")
+        self.assertEqual(marco["borde_grosor"], 45)
+        self.assertIs(marco["polaroid"], True)
+        self.assertEqual(marco["fondo"], "Blurred photo")
+        self.assertIs(marco["firma_activa"], True)
+        self.assertEqual(marco["firma"], "Ana")
+        self.assertEqual(marco["posicion"], "Top left")
+        self.assertEqual(marco["firma_tamano"], "Large")
+        self.assertEqual(marco["firma_letra"], "Georgia")
+        self.assertAlmostEqual(marco["firma_opacidad"], 0.6)
+        self.assertIs(marco["firma_logo_activo"], True)
+        self.assertEqual(marco["firma_logo"], r"C:\fotos\firma.png")
+
+    def test_marco_con_valores_malos(self):
+        marco = pi.normalizar_marco({
+            "borde_blanco": 1, "borde_color": "rojo", "borde_grosor": 500,
+            "polaroid": 0, "fondo": "Estrellas",
+            "firma_activa": 1, "firma": None,
+            "posicion": "En el centro", "firma_tamano": "Enorme",
+            "firma_letra": "Comic Sans", "firma_opacidad": 9,
+            "firma_logo_activo": 1, "firma_logo": 123,
+        })
+        self.assertEqual(set(marco), CLAVES_MARCO)
+        self.assertIs(marco["borde_blanco"], True)
+        self.assertEqual(marco["borde_color"], "#ffffff")
+        self.assertEqual(marco["borde_grosor"], 100)
+        self.assertIs(marco["polaroid"], False)
+        self.assertEqual(marco["fondo"], "Border colour")
+        self.assertIs(marco["firma_activa"], True)
+        self.assertEqual(marco["firma"], "")
+        self.assertEqual(marco["posicion"], "Bottom right")
+        self.assertEqual(marco["firma_tamano"], "Normal")
+        self.assertEqual(marco["firma_letra"], "Segoe UI")
+        self.assertAlmostEqual(marco["firma_opacidad"], 1.0)
+        self.assertIs(marco["firma_logo_activo"], True)
+        self.assertEqual(marco["firma_logo"], "123")
+        marco = pi.normalizar_marco({"firma_opacidad": 0.01})
+        self.assertAlmostEqual(marco["firma_opacidad"], 0.2)
+        self.assertEqual(pi.normalizar_marco({"borde_color": "#ABCDEF"})["borde_color"],
+                         "#abcdef")
+        self.assertEqual(pi.normalizar_marco(None), pi.normalizar_marco({}))
+
+    def test_estilo_vacio_o_raro(self):
+        for datos in (None, {}, "mal", [], 5):
+            with self.subTest(datos=datos):
+                estilo = pi.normalizar_estilo(datos)
+                self.assertEqual(set(estilo), {"edicion", "marco"})
+                self.assertIsNone(estilo["marco"])
+                self.assertEqual(set(estilo["edicion"]), CLAVES_EDICION)
+                self.assertEqual(estilo["edicion"]["filtro"], "None")
+        estilo = pi.normalizar_estilo({"edicion": "mal", "marco": "mal"})
+        self.assertIsNone(estilo["marco"])
+        self.assertEqual(estilo["edicion"]["filtro"], "None")
+        estilo = pi.normalizar_estilo({"edicion": {}, "marco": {}})
+        self.assertEqual(estilo["marco"], pi.normalizar_marco({}))
+
+    def test_estilo_quita_efectos_viejos(self):
+        estilo = pi.normalizar_estilo({
+            "edicion": {"efectos": {"movimiento": 90, "vhs": 25,
+                                    "espejo": 70, "poster": 50}},
+        })
+        self.assertEqual(estilo["edicion"]["efectos"]["vhs"], 25)
+        for quitado in ("movimiento", "espejo", "poster"):
+            self.assertNotIn(quitado, estilo["edicion"]["efectos"])
+
+    def test_estilo_guardado_en_json(self):
+        original = {
+            "edicion": pi.normalizar_edicion({"filtro": "Cool",
+                                              "efectos": {"grano": 15}}),
+            "marco": pi.normalizar_marco({
+                "fondo": "Photo colour", "polaroid": True,
+                "firma_activa": True, "firma": "SnaplyAI",
+                "firma_opacidad": 0.85,
+            }),
+        }
+        leido = pi.normalizar_estilo(json.loads(json.dumps(original)))
+        self.assertEqual(leido, original)
+        self.assertEqual(leido["marco"]["fondo"], "Photo colour")
+        self.assertEqual(leido["edicion"]["efectos"]["grano"], 15)
+
+
+class PruebaExportar(unittest.TestCase):
+    """Nombres y calidad de los JPG de «Export JPG…»."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="snaply_pruebas_"))
+        self.salida = self.tmp / "salida"
+        self.salida.mkdir()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def crear_foto(self, nombre, ruido=True):
+        ruta = self.tmp / nombre
+        imagen = Image.new("RGB", (420, 420), (40, 70, 110))
+        dibujo = ImageDraw.Draw(imagen)
+        for i in range(20):
+            x, y = (i * 53) % 380, (i * 97) % 380
+            dibujo.ellipse(
+                (x, y, x + 60, y + 45),
+                fill=((i * 91) % 256, (i * 47) % 256, (i * 133) % 256),
+            )
+        if ruido:
+            capa = Image.effect_noise((420, 420), 40).convert("RGB")
+            imagen = Image.blend(imagen, capa, 0.3)
+        formato = "JPEG" if ruta.suffix.lower() in (".jpg", ".jpeg") else "PNG"
+        imagen.save(ruta, formato, quality=95)
+        return ruta
+
+    def test_nombres_base_y_sufijos(self):
+        foto = self.crear_foto("foto.jpg")
+        primera = pi.preparar_foto(str(foto), str(self.salida))
+        segunda = pi.preparar_foto(str(foto), str(self.salida))
+        tercera = pi.preparar_foto(str(foto), str(self.salida))
+        self.assertEqual(Path(primera).name, "foto.jpg")
+        self.assertEqual(Path(segunda).name, "foto_1.jpg")
+        self.assertEqual(Path(tercera).name, "foto_2.jpg")
+        for ruta in (primera, segunda, tercera):
+            self.assertTrue(Path(ruta).is_file())
+            self.assertEqual(Path(ruta).parent, self.salida)
+            with Image.open(ruta) as imagen:
+                self.assertEqual(imagen.format, "JPEG")
+
+    def test_salta_los_nombres_ocupados(self):
+        foto = self.crear_foto("foto.jpg")
+        (self.salida / "foto.jpg").write_bytes(b"ocupado")
+        self.assertEqual(
+            Path(pi.preparar_foto(str(foto), str(self.salida))).name,
+            "foto_1.jpg",
+        )
+        (self.salida / "foto_2.jpg").write_bytes(b"ocupado")
+        self.assertEqual(
+            Path(pi.preparar_foto(str(foto), str(self.salida))).name,
+            "foto_3.jpg",
+        )
+
+    def test_nombre_con_puntos_y_espacios(self):
+        foto = self.crear_foto("mi foto.v2.jpg")
+        primera = pi.preparar_foto(str(foto), str(self.salida))
+        segunda = pi.preparar_foto(str(foto), str(self.salida))
+        self.assertEqual(Path(primera).name, "mi foto.v2.jpg")
+        self.assertEqual(Path(segunda).name, "mi foto.v2_1.jpg")
+
+    def test_png_sale_como_jpg(self):
+        foto = self.crear_foto("retrato.png")
+        primera = pi.preparar_foto(str(foto), str(self.salida))
+        self.assertEqual(Path(primera).name, "retrato.jpg")
+        (self.salida / "retrato.jpg").write_bytes(b"ocupado")
+        segunda = pi.preparar_foto(str(foto), str(self.salida))
+        self.assertEqual(Path(segunda).name, "retrato_1.jpg")
+        with Image.open(segunda) as imagen:
+            self.assertEqual(imagen.format, "JPEG")
+
+    def test_el_archivo_original_no_cambia(self):
+        foto = self.crear_foto("foto.jpg")
+        antes = foto.read_bytes()
+        pi.preparar_foto(str(foto), str(self.salida))
+        self.assertEqual(foto.read_bytes(), antes)
+
+    def test_marco_cuadrado_por_defecto(self):
+        foto = self.tmp / "ancha.png"
+        Image.new("RGB", (320, 180), (90, 120, 60)).save(foto)
+        destino = pi.preparar_foto(str(foto), str(self.salida))
+        with Image.open(destino) as imagen:
+            self.assertEqual(imagen.size[0], imagen.size[1])
+
+    def test_calidad_del_jpg(self):
+        foto = self.crear_foto("foto.jpg")
+        baja = self.salida / "baja"
+        alta = self.salida / "alta"
+        media = self.salida / "media"
+        defecto = self.salida / "defecto"
+        for carpeta in (baja, alta, media, defecto):
+            carpeta.mkdir()
+        p60 = pi.preparar_foto(str(foto), str(baja), calidad=60)
+        p100 = pi.preparar_foto(str(foto), str(alta), calidad=100)
+        p92 = pi.preparar_foto(str(foto), str(media), calidad=92)
+        p_def = pi.preparar_foto(str(foto), str(defecto))
+        self.assertLess(
+            Path(p60).stat().st_size, Path(p100).stat().st_size
+        )
+        self.assertEqual(
+            Path(p92).read_bytes(), Path(p_def).read_bytes()
+        )
+        for ruta in (p60, p100, p92, p_def):
+            with Image.open(ruta) as imagen:
+                self.assertEqual(imagen.format, "JPEG")
+
+    def test_calidad_mala_usa_la_de_reserva(self):
+        foto = self.crear_foto("foto.jpg")
+        rara = self.salida / "rara"
+        tope = self.salida / "tope"
+        normal = self.salida / "normal"
+        cien = self.salida / "cien"
+        for carpeta in (rara, tope, normal, cien):
+            carpeta.mkdir()
+        p_rara = pi.preparar_foto(str(foto), str(rara), calidad="mal")
+        p_def = pi.preparar_foto(str(foto), str(normal))
+        p_tope = pi.preparar_foto(str(foto), str(tope), calidad=500)
+        p_cien = pi.preparar_foto(str(foto), str(cien), calidad=100)
+        self.assertEqual(Path(p_rara).read_bytes(), Path(p_def).read_bytes())
+        self.assertEqual(Path(p_tope).stat().st_size,
+                         Path(p_cien).stat().st_size)
+
+
+
+class BaseConApp(unittest.TestCase):
+    """App real de Tk con la ventana principal oculta y datos temporales."""
+
+    ARCHIVOS = (
+        "SESSION_FILE", "USER_FILE", "PASSWORD_FILE", "AJUSTES_FILE",
+        "POSTED_FILE", "POSTS_FILE", "HUELLAS_FILE", "BORRADOR_FILE",
+        "ESTILOS_FILE", "TEXTOS_FILE", "ACTIVIDAD_FILE", "ENTRADA_FILE",
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = Path(tempfile.mkdtemp(prefix="snaply_app_"))
+        cls._datos = cls._tmp / "datos"
+        cls._datos.mkdir()
+        cls._guardado = {
+            "DATA_DIR": pi.DATA_DIR, "BACKUPS_DIR": pi.BACKUPS_DIR
+        }
+        for nombre in cls.ARCHIVOS:
+            cls._guardado[nombre] = getattr(pi, nombre)
+        pi.DATA_DIR = cls._datos
+        pi.BACKUPS_DIR = cls._tmp / "copias"
+        for nombre in cls.ARCHIVOS:
+            setattr(pi, nombre, cls._datos / Path(cls._guardado[nombre]).name)
+        cls._guardar_identidad = pi.App._registrar_identidad
+        cls._guardar_version = pi.App._revisar_version
+        cls._guardar_inicio = pi.inicio_con_windows
+        pi.App._registrar_identidad = lambda self: None
+        pi.App._revisar_version = lambda self: None
+        pi.inicio_con_windows = lambda: False
+        try:
+            cls.raiz = tk.Tk()
+            cls.raiz.withdraw()
+            cls.app = pi.App(cls.raiz)
+        except tk.TclError as error:
+            pi.App._registrar_identidad = cls._guardar_identidad
+            pi.App._revisar_version = cls._guardar_version
+            pi.inicio_con_windows = cls._guardar_inicio
+            for nombre, valor in cls._guardado.items():
+                setattr(pi, nombre, valor)
+            shutil.rmtree(cls._tmp, ignore_errors=True)
+            raise unittest.SkipTest(f"tkinter no esta disponible: {error}")
+        pi.inicio_con_windows = cls._guardar_inicio
+        cls._cancelar_timers()
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            cls.raiz.destroy()
+        except tk.TclError:
+            pass
+        pi.App._registrar_identidad = cls._guardar_identidad
+        pi.App._revisar_version = cls._guardar_version
+        pi.inicio_con_windows = cls._guardar_inicio
+        for nombre, valor in cls._guardado.items():
+            setattr(pi, nombre, valor)
+        shutil.rmtree(cls._tmp, ignore_errors=True)
+
+    @classmethod
+    def _cancelar_timers(cls):
+        app = cls.app
+        for attr in ("_id_cola", "_id_carpeta", "_id_auto", "_id_copia",
+                     "_id_vista", "_id_ajuste_vista"):
+            valor = getattr(app, attr, None)
+            if valor:
+                try:
+                    cls.raiz.after_cancel(valor)
+                except tk.TclError:
+                    pass
+            setattr(app, attr, None)
+
+    def setUp(self):
+        app = self.app
+        self._cancelar_timers()
+        for ventana in self._ventanas():
+            ventana.destroy()
+        if getattr(app, "ocupado", False):
+            app._poner_ocupado(False)
+        if app.lista.get_children():
+            app.lista.delete(*app.lista.get_children())
+        app.lista.selection_set(())
+        app.fotos.clear()
+        app.transformaciones.clear()
+        app.estilos.clear()
+        app.estilo_defecto = ""
+        app.combo_estilo.set("")
+        app._refrescar_estilos()
+        app._vista_base = None
+        app._vista_base_pequena = None
+        app._fila_vista = None
+        app._deslizando = False
+        app._cierre_desliz = None
+        app._restaurando_historial = False
+        app._cargando_ajustes = False
+        app._actualizando_controles = True
+        app._sin_historial = 1
+        try:
+            app._poner_marco(pi.normalizar_marco({}))
+            app.export_calidad = 92
+        finally:
+            app._actualizando_controles = False
+            app._sin_historial = 0
+        app._look_antes = None
+        app._historial_fusion = None
+        app._reiniciar_historial()
+
+    def tearDown(self):
+        self._cancelar_timers()
+
+    def _ventanas(self):
+        def recorrer(widget):
+            for hijo in widget.winfo_children():
+                if isinstance(hijo, tk.Toplevel):
+                    yield hijo
+                yield from recorrer(hijo)
+        return list(recorrer(self.raiz))
+
+    def hijos(self, widget):
+        for hijo in widget.winfo_children():
+            yield hijo
+            yield from self.hijos(hijo)
+
+    def buscar(self, widget, tipo, texto=None):
+        for hijo in self.hijos(widget):
+            if isinstance(hijo, tipo):
+                if texto is None or str(hijo.cget("text")) == texto:
+                    return hijo
+        return None
+
+    def estado_boton(self, boton):
+        return str(boton.cget("state"))
+
+    def check_marcado(self, casilla):
+        valor = self.raiz.getvar(str(casilla.cget("variable")))
+        return str(valor) in ("1", "True", "true")
+
+    @classmethod
+    def crear_foto(cls, nombre, lado=420):
+        ruta = cls._tmp / nombre
+        imagen = Image.new("RGB", (lado, lado), (40, 70, 110))
+        dibujo = ImageDraw.Draw(imagen)
+        for i in range(20):
+            x, y = (i * 53) % (lado - 40), (i * 97) % (lado - 40)
+            dibujo.ellipse(
+                (x, y, x + 60, y + 45),
+                fill=((i * 91) % 256, (i * 47) % 256, (i * 133) % 256),
+            )
+        ruido = Image.effect_noise((lado, lado), 40).convert("RGB")
+        imagen = Image.blend(imagen, ruido, 0.3)
+        imagen.save(ruta, "JPEG", quality=95)
+        return ruta
+
+    def usar_fotos(self, *rutas):
+        """Agrega fotos como si se hubieran elegido (no es paso de Undo)."""
+        self._cancelar_timers()
+        self.app._agregar_rutas([str(r) for r in rutas])
+        self._cancelar_timers()
+        if self.app.historial_pos == 0:
+            # Punto de partida: la lista ya tiene las fotos, sin pasos.
+            self.app._reiniciar_historial()
+
+    def elegir(self, indice):
+        self.app.lista.selection_set(self.app.fotos[indice])
+        self.app._fila_vista = indice
+
+
+class PruebaVentanaExport(BaseConApp):
+    """Ventana «Export JPG…»: calidad, solo marcadas y exportacion."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.fotos_prueba = [cls.crear_foto(f"foto{i}.jpg") for i in (1, 2, 3)]
+
+    def setUp(self):
+        super().setUp()
+        self.fotos = list(self.fotos_prueba)
+        self.usar_fotos(*self.fotos)
+
+    def marcar(self, *indices):
+        self.app.lista.selection_set(tuple(str(self.fotos[i]) for i in indices))
+        self.app._fila_vista = indices[0] if indices else None
+
+    def abrir_dialogo(self, marcadas, interactuar):
+        """Abre la ventana real y la maneja desde un callback de Tk."""
+        errores = []
+        intentos = {"n": 0}
+
+        def actuar():
+            ventanas = self._ventanas()
+            if not ventanas:
+                intentos["n"] += 1
+                if intentos["n"] < 100:
+                    self.raiz.after(20, actuar)
+                return
+            ventana = ventanas[-1]
+            try:
+                ventana.withdraw()
+                interactuar(ventana)
+            except Exception:  # noqa: BLE001 - se informa como fallo
+                errores.append(traceback.format_exc())
+            finally:
+                if ventana.winfo_exists():
+                    ventana.destroy()
+
+        self.raiz.after(10, actuar)
+        resultado = self.app._preguntar_exportacion(marcadas)
+        self.assertFalse(errores, errores[0] if errores else "")
+        return resultado
+
+    def exportar(self, destino, opciones, marcar=()):
+        """Ejecuta exportar_fotos con la ventana de opciones simulada."""
+        self.marcar(*marcar)
+        avisos = []
+        llamadas = []
+
+        def preguntar(marcadas):
+            llamadas.append(("preguntar", marcadas))
+            return opciones
+
+        def hilo(funcion):
+            llamadas.append("en_hilo")
+            funcion()
+
+        carpeta = str(destino) if destino else ""
+        with mock.patch.object(self.app, "_preguntar_exportacion",
+                               side_effect=preguntar), \
+             mock.patch.object(self.app, "_en_hilo", side_effect=hilo), \
+             mock.patch.object(self.app, "_avisar",
+                               side_effect=lambda tipo, dato: avisos.append(
+                                   (tipo, dato)
+                               )), \
+             mock.patch.object(pi.filedialog, "askdirectory",
+                               return_value=carpeta):
+            self.app.exportar_fotos()
+        self._cancelar_timers()
+        if self.app.ocupado:
+            self.app._poner_ocupado(False)
+        return avisos, llamadas
+
+    def carpeta(self, nombre):
+        ruta = self._tmp / nombre
+        ruta.mkdir()
+        return ruta
+
+    def test_ventana_calidad_y_solo_marcadas(self):
+        self.marcar(0, 2)
+        datos = {}
+
+        def interactuar(ventana):
+            escala = self.buscar(ventana, tk.Scale)
+            casilla = self.buscar(ventana, tk.Checkbutton)
+            exportar_boton = self.buscar(ventana, ttk.Button, "Export…")
+            cancelar = self.buscar(ventana, ttk.Button, "Cancel")
+            datos["titulo"] = ventana.title()
+            datos["partes"] = (escala is not None, casilla is not None,
+                               exportar_boton is not None, cancelar is not None)
+            datos["valor_inicial"] = escala.get()
+            datos["desde"] = float(escala.cget("from"))
+            datos["hasta"] = float(escala.cget("to"))
+            datos["resolucion"] = float(escala.cget("resolution"))
+            datos["texto_casilla"] = str(casilla.cget("text"))
+            datos["estado_casilla"] = str(casilla.cget("state"))
+            datos["marcada_antes"] = self.check_marcado(casilla)
+            escala.set(70)
+            casilla.invoke()
+            datos["marcada_despues"] = self.check_marcado(casilla)
+            exportar_boton.invoke()
+
+        resultado = self.abrir_dialogo(2, interactuar)
+        self.assertEqual(resultado, (70, True))
+        self.assertEqual(datos["titulo"], "Export JPG")
+        self.assertEqual(datos["partes"], (True, True, True, True))
+        self.assertAlmostEqual(datos["valor_inicial"], 92, places=0)
+        self.assertEqual((datos["desde"], datos["hasta"]), (50.0, 100.0))
+        self.assertEqual(datos["resolucion"], 1.0)
+        self.assertEqual(datos["texto_casilla"],
+                         "Only the marked photos (2 of 3)")
+        self.assertEqual(datos["estado_casilla"], "normal")
+        self.assertIs(datos["marcada_antes"], False)
+        self.assertIs(datos["marcada_despues"], True)
+
+    def test_ventana_sin_marcadas_apaga_la_casilla(self):
+        self.marcar()
+        datos = {}
+
+        def interactuar(ventana):
+            escala = self.buscar(ventana, tk.Scale)
+            casilla = self.buscar(ventana, tk.Checkbutton)
+            exportar_boton = self.buscar(ventana, ttk.Button, "Export…")
+            datos["texto"] = str(casilla.cget("text"))
+            datos["estado"] = str(casilla.cget("state"))
+            casilla.invoke()
+            datos["marcada"] = self.check_marcado(casilla)
+            escala.set(85)
+            exportar_boton.invoke()
+
+        resultado = self.abrir_dialogo(0, interactuar)
+        self.assertEqual(resultado, (85, False))
+        self.assertEqual(datos["texto"], "Only the marked photos (0 of 3)")
+        self.assertEqual(datos["estado"], "disabled")
+        self.assertIs(datos["marcada"], False)
+
+    def test_ventana_cancelar_y_cerrar_devuelven_none(self):
+        self.marcar(0, 1)
+
+        def cancelar(ventana):
+            self.buscar(ventana, ttk.Button, "Cancel").invoke()
+
+        self.assertIsNone(self.abrir_dialogo(2, cancelar))
+
+        def cerrar(ventana):
+            ventana.destroy()
+
+        self.assertIsNone(self.abrir_dialogo(2, cerrar))
+
+    def test_ventana_recuerda_la_calidad_guardada(self):
+        self.marcar(0)
+        self.app.export_calidad = 64
+        datos = {}
+
+        def interactuar(ventana):
+            escala = self.buscar(ventana, tk.Scale)
+            datos["valor"] = escala.get()
+            self.buscar(ventana, ttk.Button, "Cancel").invoke()
+
+        self.assertIsNone(self.abrir_dialogo(1, interactuar))
+        self.assertAlmostEqual(datos["valor"], 64, places=0)
+
+    def test_exportar_solo_las_marcadas(self):
+        self.marcar(1)
+        destino = self.carpeta("solo_marcadas")
+        avisos, llamadas = self.exportar(destino, (65, True), marcar=(1,))
+        archivos = sorted(p.name for p in destino.iterdir())
+        self.assertEqual(archivos, ["foto2.jpg"])
+        with Image.open(destino / "foto2.jpg") as imagen:
+            self.assertEqual(imagen.format, "JPEG")
+            self.assertGreater(imagen.size[0], 0)
+        self.assertIn(("preguntar", 1), llamadas)
+        self.assertIn("en_hilo", llamadas)
+        self.assertIn(("exportado", (str(destino), 1, 0)), avisos)
+        self.assertEqual(self.app.export_calidad, 65)
+        guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(guardado.get("export_calidad"), 65)
+        self.app.export_calidad = 92
+        self.app._cargar_ajustes()
+        self.assertEqual(self.app.export_calidad, 65)
+
+    def test_exportar_todas_con_la_calidad_elegida(self):
+        self.marcar(1)
+        solo = self.carpeta("una_60")
+        todas = self.carpeta("todas_100")
+        avisos_uno, _ = self.exportar(solo, (60, True), marcar=(1,))
+        avisos_todas, llamadas = self.exportar(todas, (100, False), marcar=(1,))
+        self.assertEqual(sorted(p.name for p in solo.iterdir()),
+                         ["foto2.jpg"])
+        self.assertEqual(sorted(p.name for p in todas.iterdir()),
+                         ["foto1.jpg", "foto2.jpg", "foto3.jpg"])
+        self.assertIn(("preguntar", 1), llamadas)
+        self.assertIn(("exportado", (str(solo), 1, 0)), avisos_uno)
+        self.assertIn(("exportado", (str(todas), 3, 0)), avisos_todas)
+        self.assertLess((solo / "foto2.jpg").stat().st_size,
+                        (todas / "foto2.jpg").stat().st_size)
+        self.assertEqual(self.app.export_calidad, 100)
+        for ruta in todas.iterdir():
+            with Image.open(ruta) as imagen:
+                self.assertEqual(imagen.format, "JPEG")
+
+    def test_sin_marcadas_exporta_todas(self):
+        self.marcar()
+        destino = self.carpeta("sin_marcadas")
+        avisos, llamadas = self.exportar(destino, (80, False), marcar=())
+        self.assertIn(("preguntar", 0), llamadas)
+        self.assertEqual(sorted(p.name for p in destino.iterdir()),
+                         ["foto1.jpg", "foto2.jpg", "foto3.jpg"])
+        self.assertIn(("exportado", (str(destino), 3, 0)), avisos)
+
+    def test_cancelar_la_carpeta_no_exporta(self):
+        self.marcar(1)
+        avisos, llamadas = self.exportar(None, (75, False), marcar=(1,))
+        self.assertEqual(llamadas, [("preguntar", 1)])
+        self.assertFalse(avisos)
+        self.assertFalse(self.app.ocupado)
+
+    def test_cancelar_la_ventana_no_exporta(self):
+        self.marcar(1)
+        with mock.patch.object(self.app, "_preguntar_exportacion",
+                               return_value=None), \
+             mock.patch.object(pi.filedialog, "askdirectory") as pedir, \
+             mock.patch.object(self.app, "_en_hilo") as hilo:
+            self.app.exportar_fotos()
+        pedir.assert_not_called()
+        hilo.assert_not_called()
+        self.assertEqual(self.app.export_calidad, 92)
+
+
+class PruebaDeshacer(BaseConApp):
+    """Deshacer y Rehacer: fotos, marco, firma, estilos y «Apply to all»."""
+
+    def setUp(self):
+        super().setUp()
+        nombre = self._testMethodName
+        self.foto1 = self.crear_foto(f"{nombre}_a.jpg")
+        self.foto2 = self.crear_foto(f"{nombre}_b.jpg")
+        self.foto3 = self.crear_foto(f"{nombre}_c.jpg")
+        self.rutas = [str(self.foto1), str(self.foto2), str(self.foto3)]
+
+    def pasos(self):
+        return len(self.app.historial_pila), self.app.historial_pos
+
+    def test_edicion_de_foto_deshacer_y_rehacer(self):
+        app = self.app
+        self.usar_fotos(self.foto1, self.foto2)
+        self.elegir(0)
+        inicial = app._look_actual()
+        self.assertEqual(self.pasos(), (1, 0))
+        self.assertEqual(self.estado_boton(app.boton_deshacer), "disabled")
+        self.assertEqual(self.estado_boton(app.boton_rehacer), "disabled")
+        # Sin pasos, Undo y Redo no hacen nada.
+        app.deshacer_foto()
+        app.rehacer_foto()
+        self.assertEqual(self.pasos(), (1, 0))
+        self.assertEqual(app._look_actual(), inicial)
+
+        app.girar_foto(90)
+        self.assertEqual(app._transformacion(self.rutas[0])["giro"], 90)
+        self.assertEqual(self.pasos(), (2, 1))
+        self.assertEqual(self.estado_boton(app.boton_deshacer), "normal")
+        self.assertEqual(self.estado_boton(app.boton_rehacer), "disabled")
+
+        app.var_filtro.set("Sepia")
+        app._cambiar_filtro()
+        self.assertEqual(app._transformacion(self.rutas[0])["filtro"], "Sepia")
+        self.assertEqual(self.pasos(), (3, 2))
+
+        # Un deslizador de efecto: un paso al soltar.
+        app._empezar_deslizador()
+        app.var_efectos["prisma"].set(40)
+        app._cambiar_en_lista("efectos", "prisma", 0, 100)
+        app._terminar_deslizador()
+        self.assertEqual(app._transformacion(self.rutas[0])["efectos"]["prisma"],
+                         40)
+        self.assertEqual(self.pasos(), (4, 3))
+        final = app._look_actual()
+
+        # Reset de la foto: un paso; Undo lo devuelve.
+        app.enderezar_foto()
+        self.assertEqual(app._transformacion(self.rutas[0]),
+                         pi.normalizar_edicion({}))
+        self.assertEqual(self.pasos(), (5, 4))
+        app.deshacer_foto()
+        self.assertEqual(app._look_actual(), final)
+
+        # Tres Undo mas vuelven al estado inicial, paso a paso.
+        app.deshacer_foto()
+        datos = app._transformacion(self.rutas[0])
+        self.assertEqual(datos["filtro"], "Sepia")
+        self.assertEqual(datos["efectos"]["prisma"], 0)
+        app.deshacer_foto()
+        datos = app._transformacion(self.rutas[0])
+        self.assertEqual(datos["filtro"], "None")
+        self.assertEqual(datos["giro"], 90)
+        app.deshacer_foto()
+        self.assertEqual(app._look_actual(), inicial)
+        self.assertEqual(self.estado_boton(app.boton_deshacer), "disabled")
+        self.assertEqual(self.estado_boton(app.boton_rehacer), "normal")
+
+        for _ in range(3):
+            app.rehacer_foto()
+        self.assertEqual(app._look_actual(), final)
+        self.assertEqual(self.estado_boton(app.boton_rehacer), "normal")
+        app.rehacer_foto()
+        self.assertEqual(app._transformacion(self.rutas[0]),
+                         pi.normalizar_edicion({}))
+        self.assertEqual(self.estado_boton(app.boton_rehacer), "disabled")
+
+    def test_marco_y_borde_en_el_historial(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        inicial = app._look_actual()
+        app.var_borde_color.set("Black")
+        app._elegir_color_borde()
+        self.assertEqual(app._marco_actual()["borde_color"], "#111111")
+        app.var_borde_grosor.set(30.0)
+        self.assertEqual(app._marco_actual()["borde_grosor"], 30)
+        app.var_polaroid.set(True)
+        self.assertIs(app._marco_actual()["polaroid"], True)
+        app.var_fondo.set("Blurred photo")
+        self.assertEqual(app._marco_actual()["fondo"], "Blurred photo")
+        app.var_borde.set(False)
+        self.assertIs(app._marco_actual()["borde_blanco"], False)
+        self.assertEqual(self.pasos(), (6, 5))
+        final = app._look_actual()
+
+        app.deshacer_foto()
+        marco = app._marco_actual()
+        self.assertIs(marco["borde_blanco"], True)
+        self.assertEqual(marco["borde_color"], "#111111")
+        self.assertEqual(marco["borde_grosor"], 30)
+        app.deshacer_foto()
+        marco = app._marco_actual()
+        self.assertEqual(marco["fondo"], "Border colour")
+        self.assertIs(marco["polaroid"], True)
+        app.deshacer_foto()
+        self.assertIs(app._marco_actual()["polaroid"], False)
+        self.assertEqual(app._marco_actual()["borde_grosor"], 30)
+        app.deshacer_foto()
+        self.assertEqual(app._marco_actual()["borde_grosor"], 0)
+        self.assertEqual(app._marco_actual()["borde_color"], "#111111")
+        app.deshacer_foto()
+        self.assertEqual(app._marco_actual()["borde_color"], "#ffffff")
+        self.assertEqual(app.var_borde_color.get(), "White")
+        self.assertEqual(app._look_actual(), inicial)
+        self.assertEqual(self.estado_boton(app.boton_deshacer), "disabled")
+
+        for _ in range(5):
+            app.rehacer_foto()
+        self.assertEqual(app._look_actual(), final)
+        self.assertEqual(self.estado_boton(app.boton_rehacer), "disabled")
+
+    def test_firma_completa_en_el_historial(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        inicial = app._look_actual()
+
+        app.var_firma.set(True)
+        self.assertIs(app._marco_actual()["firma_activa"], True)
+        self.assertEqual(self.pasos(), (2, 1))
+
+        # Escribir la firma junta varios caracteres en un solo paso.
+        app.entrada_firma.insert(0, "Ana")
+        app._escribir_firma()
+        self.assertEqual(app._marco_actual()["firma"], "Ana")
+        self.assertEqual(self.pasos(), (3, 2))
+        app.entrada_firma.insert("end", " Maria")
+        app._escribir_firma()
+        self.assertEqual(app._marco_actual()["firma"], "Ana Maria")
+        self.assertEqual(self.pasos(), (3, 2))
+        app._soltar_firma()
+        app.entrada_firma.insert("end", "!")
+        app._escribir_firma()
+        self.assertEqual(app._marco_actual()["firma"], "Ana Maria!")
+        self.assertEqual(self.pasos(), (4, 3))
+        app._soltar_firma()
+
+        app.var_posicion.set("Top left")
+        self.assertEqual(app._marco_actual()["posicion"], "Top left")
+        self.assertEqual(self.pasos(), (5, 4))
+        app.var_tamano.set("Large")
+        self.assertEqual(app._marco_actual()["firma_tamano"], "Large")
+        self.assertEqual(self.pasos(), (6, 5))
+        app.var_letra.set("Georgia")
+        self.assertEqual(app._marco_actual()["firma_letra"], "Georgia")
+        self.assertEqual(self.pasos(), (7, 6))
+        app.var_opacidad.set(0.5)
+        self.assertAlmostEqual(app._marco_actual()["firma_opacidad"], 0.5)
+        self.assertEqual(self.pasos(), (8, 7))
+
+        logo = self._tmp / f"{self._testMethodName}_logo.png"
+        Image.new("RGBA", (80, 40), (255, 0, 40, 255)).save(logo)
+        with mock.patch.object(pi.filedialog, "askopenfilename",
+                               return_value=str(logo)):
+            app.elegir_logo()
+        marco = app._marco_actual()
+        self.assertIs(marco["firma_logo_activo"], True)
+        self.assertEqual(marco["firma_logo"], str(logo))
+        self.assertIs(marco["firma_activa"], True)
+        self.assertEqual(self.pasos(), (9, 8))
+        final = app._look_actual()
+
+        app.deshacer_foto()
+        marco = app._marco_actual()
+        self.assertIs(marco["firma_logo_activo"], False)
+        self.assertEqual(marco["firma_logo"], "")
+        self.assertAlmostEqual(marco["firma_opacidad"], 0.5)
+        app.deshacer_foto()
+        self.assertAlmostEqual(app._marco_actual()["firma_opacidad"],
+                               inicial["marco"]["firma_opacidad"])
+        self.assertEqual(app._marco_actual()["firma_letra"], "Georgia")
+        app.deshacer_foto()
+        self.assertEqual(app._marco_actual()["firma_letra"],
+                         inicial["marco"]["firma_letra"])
+        self.assertEqual(app._marco_actual()["firma_tamano"], "Large")
+        app.deshacer_foto()
+        self.assertEqual(app._marco_actual()["firma_tamano"],
+                         inicial["marco"]["firma_tamano"])
+        self.assertEqual(app._marco_actual()["posicion"], "Top left")
+        app.deshacer_foto()
+        self.assertEqual(app._marco_actual()["posicion"],
+                         inicial["marco"]["posicion"])
+        self.assertEqual(app._marco_actual()["firma"], "Ana Maria!")
+        app.deshacer_foto()
+        self.assertEqual(app._marco_actual()["firma"], "Ana Maria")
+        app.deshacer_foto()
+        self.assertEqual(app._marco_actual()["firma"], "")
+        self.assertIs(app._marco_actual()["firma_activa"], True)
+        app.deshacer_foto()
+        self.assertEqual(app._look_actual(), inicial)
+        self.assertIs(app._marco_actual()["firma_activa"], False)
+        self.assertEqual(self.estado_boton(app.boton_deshacer), "disabled")
+
+        for _ in range(8):
+            app.rehacer_foto()
+        self.assertEqual(app._look_actual(), final)
+        self.assertIs(app._marco_actual()["firma_logo_activo"], True)
+        self.assertEqual(self.estado_boton(app.boton_rehacer), "disabled")
+
+    def test_apply_to_all_es_un_solo_paso(self):
+        app = self.app
+        self.usar_fotos(self.foto1, self.foto2, self.foto3)
+        self.elegir(0)
+        app.girar_foto(90)
+        app.var_filtro.set("Sepia")
+        app._cambiar_filtro()
+        app._empezar_deslizador()
+        app.var_zoom.set(1.4)
+        app._cambiar_zoom()
+        app._terminar_deslizador()
+        app._empezar_deslizador()
+        app.var_efectos["prisma"].set(30)
+        app._cambiar_en_lista("efectos", "prisma", 0, 100)
+        app.var_ajustes["brillo"].set(12)
+        app._cambiar_en_lista("ajustes", "brillo", -100, 100)
+        app._terminar_deslizador()
+        antes = app._look_actual()
+        pasos_antes = self.pasos()
+
+        app.aplicar_a_todas()
+        self.assertEqual(self.pasos(), (pasos_antes[0] + 1,
+                                        pasos_antes[1] + 1))
+        for ruta in self.rutas:
+            datos = app._transformacion(ruta)
+            self.assertEqual(datos["filtro"], "Sepia")
+            self.assertEqual(datos["zoom"], 1.4)
+            self.assertEqual(datos["efectos"]["prisma"], 30)
+            self.assertEqual(datos["ajustes"]["brillo"], 12)
+        self.assertEqual(app._transformacion(self.rutas[0])["giro"], 90)
+        self.assertEqual(app._transformacion(self.rutas[1])["giro"], 0)
+        self.assertEqual(app._transformacion(self.rutas[2])["giro"], 0)
+
+        app.deshacer_foto()
+        self.assertEqual(app._look_actual(), antes)
+        self.assertEqual(app._transformacion(self.rutas[1])["filtro"], "None")
+        self.assertEqual(app._transformacion(self.rutas[2])["zoom"], 1.0)
+        app.rehacer_foto()
+        self.assertEqual(app._transformacion(self.rutas[2])["filtro"], "Sepia")
+        self.assertEqual(app._transformacion(self.rutas[1])["zoom"], 1.4)
+
+    def test_estilo_aplicado_es_un_solo_paso(self):
+        app = self.app
+        self.usar_fotos(self.foto1, self.foto2)
+        self.elegir(0)
+        estilo = {
+            "edicion": {
+                "filtro": "Noir", "zoom": 1.2,
+                "efectos": {"vineta": 50}, "ajustes": {"brillo": 15},
+                "tono_sombras": "#112233",
+            },
+            "marco": {
+                "borde_blanco": True, "borde_color": "#111111",
+                "borde_grosor": 25, "polaroid": True,
+                "fondo": "Photo colour", "firma_activa": True,
+                "firma": "Estilo", "posicion": "Top left",
+                "firma_tamano": "Large", "firma_letra": "Georgia",
+                "firma_opacidad": 0.7, "firma_logo_activo": False,
+                "firma_logo": "",
+            },
+        }
+        app.estilos["Prueba"] = estilo
+        app._refrescar_estilos(seleccionar="Prueba")
+        antes = app._look_actual()
+        pasos_antes = self.pasos()
+
+        app._aplicar_estilo()
+        self.assertEqual(self.pasos(), (pasos_antes[0] + 1,
+                                        pasos_antes[1] + 1))
+        datos = app._transformacion(self.rutas[0])
+        self.assertEqual(datos["filtro"], "Noir")
+        self.assertEqual(datos["zoom"], 1.2)
+        self.assertEqual(datos["efectos"]["vineta"], 50)
+        self.assertEqual(datos["ajustes"]["brillo"], 15)
+        self.assertEqual(datos["tono_sombras"], "#112233")
+        marco = app._marco_actual()
+        self.assertEqual(marco["borde_color"], "#111111")
+        self.assertEqual(marco["borde_grosor"], 25)
+        self.assertIs(marco["polaroid"], True)
+        self.assertEqual(marco["fondo"], "Photo colour")
+        self.assertIs(marco["firma_activa"], True)
+        self.assertEqual(marco["firma"], "Estilo")
+        self.assertEqual(marco["posicion"], "Top left")
+        self.assertEqual(marco["firma_tamano"], "Large")
+        self.assertEqual(marco["firma_letra"], "Georgia")
+        self.assertAlmostEqual(marco["firma_opacidad"], 0.7)
+        self.assertEqual(app._transformacion(self.rutas[1]),
+                         pi.normalizar_edicion({}))
+
+        app.deshacer_foto()
+        self.assertEqual(app._look_actual(), antes)
+        self.assertEqual(app._transformacion(self.rutas[0])["filtro"], "None")
+        app.rehacer_foto()
+        self.assertEqual(app._transformacion(self.rutas[0])["filtro"], "Noir")
+        self.assertEqual(app._marco_actual()["borde_color"], "#111111")
+        self.assertEqual(app._marco_actual()["firma"], "Estilo")
+
+    def test_estilo_viejo_deja_el_marco_igual(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        app.var_polaroid.set(True)
+        app.var_firma.set(True)
+        app.entrada_firma.insert(0, "Mia")
+        app._escribir_firma()
+        app._soltar_firma()
+        antes = app._look_actual()
+        app.estilos["Viejo"] = {"filtro": "Warm", "efectos": {"grano": 20}}
+        app._refrescar_estilos(seleccionar="Viejo")
+        pasos_antes = self.pasos()
+
+        app._aplicar_estilo()
+        self.assertEqual(self.pasos(), (pasos_antes[0] + 1,
+                                        pasos_antes[1] + 1))
+        datos = app._transformacion(self.rutas[0])
+        self.assertEqual(datos["filtro"], "Warm")
+        self.assertEqual(datos["efectos"]["grano"], 20)
+        self.assertEqual(app._marco_actual(), antes["marco"])
+        app.deshacer_foto()
+        self.assertEqual(app._look_actual(), antes)
+
+    def test_anadir_fotos_y_estilo_por_defecto_fuera_del_historial(self):
+        app = self.app
+        self.assertEqual(self.pasos(), (1, 0))
+        app.estilos["Defecto"] = {
+            "edicion": {"filtro": "Sepia", "efectos": {"vineta": 25}},
+            "marco": {"borde_color": "#111111", "polaroid": True,
+                      "firma_activa": True, "firma": "Nueva"},
+        }
+        app.estilo_defecto = "Defecto"
+        app._agregar_rutas([str(self.foto1), str(self.foto2)])
+        self._cancelar_timers()
+        self.assertEqual(len(app.fotos), 2)
+        for ruta in (self.rutas[0], self.rutas[1]):
+            datos = app._transformacion(ruta)
+            self.assertEqual(datos["filtro"], "Sepia")
+            self.assertEqual(datos["efectos"]["vineta"], 25)
+        marco = app._marco_actual()
+        self.assertEqual(marco["firma"], "Nueva")
+        self.assertEqual(marco["borde_color"], "#111111")
+        self.assertIs(marco["polaroid"], True)
+        self.assertEqual(self.pasos(), (1, 0))
+        self.assertEqual(self.estado_boton(app.boton_deshacer), "disabled")
+        self.assertEqual(self.estado_boton(app.boton_rehacer), "disabled")
+
+        app._agregar_rutas([str(self.foto3)])
+        self._cancelar_timers()
+        self.assertEqual(app._transformacion(self.rutas[2])["filtro"], "Sepia")
+        self.assertEqual(self.pasos(), (1, 0))
+
+    def test_guardar_renombrar_y_borrar_estilo_fuera_del_historial(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        app.var_filtro.set("Cool")
+        app._cambiar_filtro()
+        antes = app._look_actual()
+        pasos = self.pasos()
+
+        with mock.patch.object(pi.simpledialog, "askstring",
+                               return_value="Mio"):
+            app.guardar_estilo()
+        self.assertIn("Mio", app.estilos)
+        self.assertEqual(app.estilos["Mio"]["edicion"]["filtro"], "Cool")
+        self.assertEqual(app.combo_estilo.get(), "Mio")
+        self.assertEqual(self.pasos(), pasos)
+        self.assertEqual(app._look_actual(), antes)
+
+        with mock.patch.object(pi.simpledialog, "askstring",
+                               return_value="Otro"):
+            app.renombrar_estilo()
+        self.assertNotIn("Mio", app.estilos)
+        self.assertIn("Otro", app.estilos)
+        self.assertEqual(app.combo_estilo.get(), "Otro")
+        self.assertEqual(self.pasos(), pasos)
+        self.assertEqual(app._look_actual(), antes)
+
+        with mock.patch.object(pi.messagebox, "askyesno", return_value=True):
+            app.borrar_estilo()
+        self.assertNotIn("Otro", app.estilos)
+        self.assertEqual(self.pasos(), pasos)
+        self.assertEqual(app._look_actual(), antes)
+
+    def test_editar_despues_de_deshacer_borra_rehacer(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        app.girar_foto(90)
+        app.var_filtro.set("Sepia")
+        app._cambiar_filtro()
+        self.assertEqual(self.pasos(), (3, 2))
+        app.deshacer_foto()
+        self.assertEqual(app._transformacion(self.rutas[0])["filtro"], "None")
+        self.assertEqual(self.estado_boton(app.boton_rehacer), "normal")
+
+        app._empezar_deslizador()
+        app.var_efectos["vineta"].set(20)
+        app._cambiar_en_lista("efectos", "vineta", 0, 100)
+        app._terminar_deslizador()
+        self.assertEqual(self.estado_boton(app.boton_rehacer), "disabled")
+        app.rehacer_foto()
+        datos = app._transformacion(self.rutas[0])
+        self.assertEqual(datos["filtro"], "None")
+        self.assertEqual(datos["efectos"]["vineta"], 20)
+        self.assertEqual(self.pasos(), (3, 2))
+        app.deshacer_foto()
+        self.assertEqual(app._transformacion(self.rutas[0])["giro"], 90)
+        app.deshacer_foto()
+        self.assertEqual(app._transformacion(self.rutas[0]),
+                         pi.normalizar_edicion({}))
+        self.assertEqual(self.pasos(), (3, 0))
+        self.assertEqual(self.estado_boton(app.boton_deshacer), "disabled")
+
+    def test_el_historial_tiene_tope(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        tope = pi.HISTORIAL_MAX
+        self.assertGreater(tope, 10)
+        for i in range(tope + 15):
+            estado = app._transformacion(self.rutas[0])
+            estado["ajustes"]["brillo"] = 1 if i % 2 == 0 else 2
+            app.transformaciones[self.rutas[0]] = estado
+            app._anotar_look()
+        self.assertEqual(self.pasos(), (tope, tope - 1))
+        for _ in range(tope + 5):
+            app.deshacer_foto()
+        self.assertEqual(app.historial_pos, 0)
+        self.assertEqual(len(app.historial_pila), tope)
+        self.assertEqual(self.estado_boton(app.boton_deshacer), "disabled")
+
+
+
+class FalsoClienteInstagram:
+    """Cliente de Instagram falso: publica o falla sin usar la red."""
+
+    def __init__(self):
+        self.error = None
+        self.error_sesion = None
+        self.al_publicar = None
+        self.subidas = []
+        self.historias = []
+        self.carruseles = []
+        self.revisar_sesion = 0
+
+    def _revisar(self):
+        if self.al_publicar is not None:
+            self.al_publicar()
+        if self.error is not None:
+            raise self.error
+
+    def photo_upload(self, ruta, texto):
+        self.subidas.append((str(ruta), texto))
+        self._revisar()
+        return SimpleNamespace(code="CODIGO", pk="123456")
+
+    def photo_upload_to_story(self, ruta, texto):
+        self.historias.append((str(ruta), texto))
+        self._revisar()
+        return SimpleNamespace(code="HISTORIA", pk="654321")
+
+    def album_upload(self, rutas, texto):
+        self.carruseles.append(([str(r) for r in rutas], texto))
+        self._revisar()
+        return SimpleNamespace(code="CARRUSEL", pk="999")
+
+    def get_timeline_feed(self):
+        self.revisar_sesion += 1
+        if self.error_sesion is not None:
+            raise self.error_sesion
+        return {}
+
+
+class HiloEnLinea:
+    """Hilo falso para las pruebas: corre la tarea al momento."""
+
+    def __init__(self, target=None, args=(), kwargs=None, daemon=None,
+                 **_otros):
+        self._target = target
+        self._args = tuple(args or ())
+        self._kwargs = dict(kwargs or {})
+
+    def start(self):
+        if self._target is not None:
+            self._target(*self._args, **self._kwargs)
+
+
+class BaseConFalsos(BaseConApp):
+    """App con reloj falso, cliente de Instagram falso y cola sincrona."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._n_carpeta = 0
+
+    def setUp(self):
+        super().setUp()
+        app = self.app
+        while not app.cola.empty():
+            app.cola.get_nowait()
+        self.reloj = datetime(2026, 12, 24, 9, 0)
+        parche_reloj = mock.patch.object(
+            pi, "_ahora", side_effect=lambda: self.reloj
+        )
+        parche_reloj.start()
+        self.addCleanup(parche_reloj.stop)
+        self.cliente = FalsoClienteInstagram()
+        app.cliente = self.cliente
+        app.ocupado = False
+        app._ventana_revision = None
+        app.detener.clear()
+        app._saliendo = False
+        app._actualizando = False
+        app._version_nueva = ""
+        app._url_version = ""
+        app._url_instalador = ""
+        app._tamano_instalador = 0
+        app._hash_instalador = ""
+        app._copia_auto = ""
+        app._copia_haciendo = False
+        app._copia_pendiente = None
+        app._id_copia = None
+        app.var_inicio.set(False)
+        app.var_auto.set(False)
+        app.var_auto_hora.set("10")
+        for clave in pi.DIAS_AUTO:
+            app.var_auto_dias[clave].set(False)
+        app._auto_hecho = ""
+        app._auto_aviso = ""
+        app._auto_fallido = ""
+        app._motivo_auto = ""
+        app._auto_intento = None
+        app._auto_reintento = None
+        app._auto_avisado = ""
+        app._auto_conectando = False
+        app._auto_conexion_espera = None
+        app.publicadas = {}
+        app.huellas = set()
+        app._cache_huellas = {}
+        app.fallidas = set()
+        app._motivo_lote = ""
+        app.posts_dia = 0
+        app.tope_dia = pi.MAX_POSTS_DIA
+        app.ultimo_post = None
+        app.textos_fotos = {}
+        app.texto_comun = ""
+        app._foto_texto = ""
+        app.hashtags = list(pi.HASHTAGS_FOTOGRAFIA)
+        app.hashtags_turno = 0
+        app.hashtags_por_post = 15
+        app.hashtags_puestos = []
+        app.ruta_logo_firma = ""
+        app.var_firma.set(False)
+        app.var_firma_logo.set(False)
+        app.var_hashtags.set(False)
+        app.var_camara.set(False)
+        app.var_gps.set(False)
+        app.var_texto_ia.set(False)
+        app.var_subcarpetas.set(False)
+        app.var_reintentar.set(False)
+        app.var_borde.set(True)
+        app.var_polaroid.set(False)
+        app.var_pausa.set(5)
+        app.var_pausa_unidad.set("minute(s)")
+        app.var_pausa_hora.set("10")
+        app.var_destino.set("feed")
+        app.var_tope.set(str(pi.MAX_POSTS_DIA))
+        app.entrada_firma.delete(0, "end")
+        app.texto.delete("1.0", "end")
+        for ruta in (pi.POSTED_FILE, pi.HUELLAS_FILE, pi.POSTS_FILE,
+                     pi.SESSION_FILE, pi.BORRADOR_FILE):
+            ruta.unlink(missing_ok=True)
+        self.avisos = []
+        self.finales = []
+        self.dialogos = []
+        self.pausas = []
+        self.foto = ""
+        self._parches = [
+            mock.patch.object(app, "_en_hilo", new=app._ejecutar),
+            mock.patch.object(app, "_avisar_fallo",
+                              new=lambda texto: self.avisos.append(texto)),
+            mock.patch.object(app, "_sonar", new=lambda: None),
+            mock.patch.object(app, "_aviso_fin",
+                              new=lambda texto: self.finales.append(texto)),
+            mock.patch.object(app, "_notificar_windows",
+                              new=lambda titulo, texto: True),
+            mock.patch.object(pi.messagebox, "showinfo",
+                              new=self._dialogo("showinfo")),
+            mock.patch.object(pi.messagebox, "showerror",
+                              new=self._dialogo("showerror")),
+            mock.patch.object(pi.messagebox, "showwarning",
+                              new=self._dialogo("showwarning")),
+            mock.patch.object(pi.messagebox, "askyesno",
+                              new=lambda *a, **k: True),
+        ]
+        for parche in self._parches:
+            parche.start()
+        self.addCleanup(self._cerrar_parches)
+
+    def _dialogo(self, tipo):
+        def anotar(*args, **_kwargs):
+            self.dialogos.append((tipo, args))
+            return True
+        return anotar
+
+    def _cerrar_parches(self):
+        for parche in reversed(self._parches):
+            parche.stop()
+
+    def carpeta_nueva(self, prefijo="carpeta"):
+        cls = type(self)
+        cls._n_carpeta += 1
+        ruta = self._tmp / f"{prefijo}_{cls._n_carpeta}"
+        ruta.mkdir()
+        return ruta
+
+    def poner_foto(self, nombre="foto.jpg"):
+        numero = type(self)._n_carpeta
+        carpeta = self._tmp / f"fotos_{numero}"
+        carpeta.mkdir(exist_ok=True)
+        self.foto = self.crear_foto(f"fotos_{numero}/{nombre}")
+        return self.foto
+
+    def atender_cola(self):
+        app = self.app
+        for _ in range(200):
+            try:
+                tipo, dato = app.cola.get_nowait()
+            except queue.Empty:
+                break
+            app._atender(tipo, dato)
+
+    def revision(self):
+        for ventana in self._ventanas():
+            if ventana.title() == "Review before posting":
+                return ventana
+        return None
+
+    def tocar_revision(self, texto):
+        ventana = self.revision()
+        self.assertIsNotNone(ventana, "no se abrio la revision")
+        boton = self.buscar(ventana, ttk.Button, texto)
+        self.assertIsNotNone(boton, f"falta el boton {texto} en la revision")
+        ventana.withdraw()
+        boton.invoke()
+
+    def publicar(self, texto="", destino=None, solo_fallidas=False):
+        app = self.app
+        if destino is not None:
+            app.var_destino.set(destino)
+        if texto:
+            app.texto.delete("1.0", "end")
+            app.texto.insert("1.0", texto)
+        app.publicar(solo_fallidas=solo_fallidas)
+        if self.revision() is not None:
+            self.tocar_revision("Post")
+        self.atender_cola()
+
+    def pausar(self, segundos, extra=""):
+        self.pausas.append(segundos)
+        return True
+
+    def pausar_y_soltar_tope(self, segundos, extra=""):
+        self.pausas.append(segundos)
+        self.app.posts_dia = 0
+        return True
+
+
+class PruebaAutoPost(BaseConFalsos):
+    """Auto post: hora, dia, PC apagada o dormida, fallos de red y reintentos."""
+
+    def setUp(self):
+        super().setUp()
+        app = self.app
+        app.var_auto.set(True)
+        for indice, clave in enumerate(pi.DIAS_AUTO):
+            app.var_auto_dias[clave].set(indice == self.reloj.weekday())
+        self.carpeta = self.carpeta_nueva("auto")
+        app.var_carpeta.set(str(self.carpeta))
+        self.foto = ""
+
+    def poner_foto(self, nombre="foto.jpg"):
+        self.foto = self.crear_foto(f"{self.carpeta.name}/{nombre}")
+        return self.foto
+
+    def momento(self, dia=None):
+        dia = dia or self.reloj.date()
+        return self.app._momento_auto(dia)
+
+    def intentar(self, cuando=None):
+        if cuando is not None:
+            self.reloj = cuando
+        self.app._auto_intentar()
+        self.atender_cola()
+
+    def test_no_publica_antes_de_la_hora(self):
+        self.poner_foto()
+        self.intentar(self.momento() - timedelta(minutes=1))
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(self.app._auto_hecho, "")
+        self.assertEqual(self.app._auto_fallido, "")
+
+    def test_publica_a_la_hora_y_marca_el_dia(self):
+        self.poner_foto()
+        self.intentar(self.momento())
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(self.app._auto_hecho, "2026-12-24")
+        self.assertEqual(self.app._auto_fallido, "")
+        self.assertIsNone(self.app._auto_intento)
+        self.assertTrue(self.app.publicadas)
+        guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(guardado.get("auto_hecho"), "2026-12-24")
+
+    def test_no_publica_dos_veces_el_mismo_dia(self):
+        self.poner_foto()
+        self.intentar(self.momento())
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.intentar(self.momento() + timedelta(hours=3))
+        self.assertEqual(len(self.cliente.subidas), 1)
+
+        self.poner_foto("foto2.jpg")
+        manana = self.reloj.date() + timedelta(days=1)
+        self.app.var_auto_dias[pi.DIAS_AUTO[manana.weekday()]].set(True)
+        self.intentar(self.momento(manana) + timedelta(minutes=1))
+        self.assertEqual(len(self.cliente.subidas), 2)
+        self.assertEqual(self.app._auto_hecho, "2026-12-25")
+
+    def test_publica_al_encender_mas_tarde_el_mismo_dia(self):
+        # La PC estaba apagada o dormida a la hora; se enciende a las 22 h.
+        self.poner_foto()
+        tarde = self.momento() + timedelta(hours=12)
+        self.assertEqual(tarde.date(), self.momento().date())
+        self.intentar(tarde)
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(self.app._auto_hecho, "2026-12-24")
+
+    def test_no_publica_si_ya_es_otro_dia(self):
+        # Solo el jueves esta marcado: el viernes ya no publica el jueves.
+        self.poner_foto()
+        self.intentar(datetime(2026, 12, 25, 23, 0))
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(self.app._auto_hecho, "")
+
+    def test_revisar_auto_publica_y_reprograma(self):
+        self.poner_foto()
+        self.reloj = self.momento() + timedelta(hours=6)
+        self.app._revisar_auto()
+        self._cancelar_timers()
+        self.atender_cola()
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(self.app._auto_hecho, "2026-12-24")
+
+    def test_falla_de_red_no_marca_el_dia(self):
+        app = self.app
+        self.poner_foto()
+        self.cliente.error = pi.requests.exceptions.ConnectionError("sin red")
+        self.intentar(self.momento())
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app._auto_hecho, "")
+        self.assertEqual(app._auto_fallido, str(self.foto))
+        self.assertIn("Auto post failed", app._texto_fallo())
+        self.assertEqual(len(self.avisos), 1)
+        guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(guardado.get("auto_hecho"), "")
+
+    def test_falla_espera_antes_de_reintentar(self):
+        app = self.app
+        self.poner_foto()
+        self.cliente.error = pi.requests.exceptions.ConnectionError("sin red")
+        self.reloj = self.momento()
+        self.intentar()
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.cliente.error = None
+        self.intentar(self.momento() + timedelta(minutes=1))
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app._auto_hecho, "")
+        self.intentar(
+            self.momento() + timedelta(minutes=pi.AUTO_ESPERA_FALLO)
+        )
+        self.assertEqual(len(self.cliente.subidas), 2)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+        self.assertEqual(app._auto_fallido, "")
+        self.assertIsNone(app._auto_reintento)
+        self.assertEqual(app._texto_fallo(), "")
+
+    def test_falla_varias_veces_avisa_una_sola_vez(self):
+        app = self.app
+        self.poner_foto()
+        self.cliente.error = pi.requests.exceptions.ConnectionError("sin red")
+        self.reloj = self.momento()
+        self.intentar()
+        self.assertEqual(len(self.avisos), 1)
+        self.reloj = self.momento() + timedelta(minutes=pi.AUTO_ESPERA_FALLO)
+        self.intentar()
+        self.assertEqual(len(self.cliente.subidas), 2)
+        self.assertEqual(app._auto_hecho, "")
+        self.assertEqual(len(self.avisos), 1)
+        self.assertEqual(app._auto_fallido, str(self.foto))
+        self.cliente.error = None
+        self.intentar(
+            self.momento() + timedelta(minutes=2 * pi.AUTO_ESPERA_FALLO)
+        )
+        self.assertEqual(len(self.cliente.subidas), 3)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+        self.assertEqual(app._auto_fallido, "")
+        self.assertEqual(app._auto_avisado, "")
+
+    def test_la_red_vuelve_al_final_del_dia(self):
+        app = self.app
+        self.poner_foto()
+        self.cliente.error = pi.requests.exceptions.ConnectionError("sin red")
+        self.reloj = self.momento()
+        self.intentar()
+        self.assertEqual(app._auto_hecho, "")
+        self.cliente.error = None
+        self.intentar(datetime(2026, 12, 24, 23, 30))
+        self.assertEqual(len(self.cliente.subidas), 2)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+
+    def test_sin_foto_espera_y_publica_cuando_llega(self):
+        app = self.app
+        self.intentar(self.momento())
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(app._auto_hecho, "")
+        self.poner_foto()
+        self.intentar(datetime(2026, 12, 24, 23, 45))
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+
+    def test_sin_sesion_no_marca_el_dia_y_publica_al_conectar(self):
+        app = self.app
+        self.poner_foto()
+        app.cliente = None
+        self.intentar(self.momento())
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(app._auto_hecho, "")
+        app.cliente = self.cliente
+        self.intentar(self.momento() + timedelta(minutes=10))
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+
+    def test_sin_red_al_encender_recupera_la_sesion_sola(self):
+        app = self.app
+        self.poner_foto()
+        app.cliente = None
+        pi.SESSION_FILE.write_text("{}", encoding="utf-8")
+        intentos = []
+
+        def sin_red(usuario, clave, codigo):
+            intentos.append(self.reloj)
+            raise pi.requests.exceptions.ConnectionError("sin red")
+
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea), \
+             mock.patch.object(app, "_tarea_conectar", side_effect=sin_red):
+            self.intentar(self.momento())
+        self.assertEqual(len(intentos), 1)
+        self.assertEqual(app._auto_hecho, "")
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(self.avisos, [])
+        self.assertFalse(app._auto_conectando)
+        self.assertIn("no internet", app.registro.get("1.0", "end"))
+
+        # Antes de la espera no vuelve a probar la sesion.
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea), \
+             mock.patch.object(app, "_tarea_conectar", side_effect=sin_red):
+            self.intentar(self.momento() + timedelta(minutes=1))
+        self.assertEqual(len(intentos), 1)
+
+        # Vuelve la red: la sesion se recupera y el auto post sale.
+        def con_red(usuario, clave, codigo):
+            intentos.append(self.reloj)
+            app.cliente = self.cliente
+
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea), \
+             mock.patch.object(app, "_tarea_conectar", side_effect=con_red):
+            self.intentar(
+                self.momento() + timedelta(minutes=pi.AUTO_ESPERA_FALLO)
+            )
+        self.assertEqual(len(intentos), 2)
+        self.assertEqual(app.cliente, self.cliente)
+        self.intentar(
+            self.momento() + timedelta(minutes=pi.AUTO_ESPERA_FALLO + 1)
+        )
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+
+    def test_reintentar_fallido_publica_y_marca_el_dia(self):
+        app = self.app
+        self.poner_foto()
+        self.cliente.error = pi.requests.exceptions.ConnectionError("sin red")
+        self.intentar(self.momento())
+        self.assertEqual(app._auto_hecho, "")
+        self.assertEqual(len(self.avisos), 1)
+        self.cliente.error = None
+        app.reintentar_fallidos()
+        self.atender_cola()
+        self.assertEqual(len(self.cliente.subidas), 2)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+        self.assertEqual(app._auto_fallido, "")
+        self.assertEqual(app._texto_fallo(), "")
+
+    def test_firma_vacia_no_marca_el_dia_ni_repite_el_aviso(self):
+        app = self.app
+        self.poner_foto()
+        app.var_firma.set(True)
+        app.entrada_firma.delete(0, "end")
+        app.var_firma_logo.set(False)
+        self.reloj = self.momento()
+        self.intentar()
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(app._auto_hecho, "")
+        self.assertEqual(
+            app.registro.get("1.0", "end").count("signature is on"), 1
+        )
+        self.reloj = self.momento() + timedelta(seconds=30)
+        self.intentar()
+        self.assertEqual(
+            app.registro.get("1.0", "end").count("signature is on"), 1
+        )
+        app.entrada_firma.insert(0, "Mia")
+        self.reloj = self.momento() + timedelta(seconds=60)
+        self.intentar()
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+
+    def test_auto_post_con_hashtags_avanza_turno(self):
+        app = self.app
+        app.hashtags = ["#uno", "#dos", "#tres"]
+        app.hashtags_por_post = 2
+        app.hashtags_turno = 0
+        app.var_hashtags.set(True)
+        app.texto.insert("1.0", "Hola")
+        self.poner_foto()
+        self.intentar(self.momento())
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(self.cliente.subidas[0][1], "Hola\n\n#uno #dos")
+        self.assertEqual(app.hashtags_turno, 2)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+
+    def test_no_publica_si_ocupado_o_desactivado(self):
+        app = self.app
+        self.poner_foto()
+        self.reloj = self.momento()
+        app.ocupado = True
+        self.intentar()
+        self.assertEqual(self.cliente.subidas, [])
+        app.ocupado = False
+        app.var_auto.set(False)
+        self.intentar(self.momento() + timedelta(minutes=1))
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(app._auto_hecho, "")
+        app.var_auto.set(True)
+        self.intentar(self.momento() + timedelta(minutes=2))
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+
+    def test_sin_carpeta_avisa_una_vez_y_no_marca_el_dia(self):
+        app = self.app
+        self.poner_foto()
+        app.var_carpeta.set("")
+        self.reloj = self.momento()
+        self.intentar()
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(app._auto_hecho, "")
+        log = app.registro.get("1.0", "end")
+        self.assertEqual(log.count("choose a folder first"), 1)
+        self.reloj = self.momento() + timedelta(seconds=30)
+        self.intentar()
+        log = app.registro.get("1.0", "end")
+        self.assertEqual(log.count("choose a folder first"), 1)
+        app.var_carpeta.set(str(self.carpeta))
+        self.reloj = self.momento() + timedelta(seconds=60)
+        self.intentar()
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+
+    def test_dia_ya_hecho_no_publica_al_abrir_la_app(self):
+        self.poner_foto()
+        self.app._auto_hecho = "2026-12-24"
+        self.intentar(self.momento() + timedelta(hours=1))
+        self.assertEqual(self.cliente.subidas, [])
+
+    def test_etiqueta_dice_que_espera_hoy(self):
+        app = self.app
+        self.poner_foto()
+        self.reloj = self.momento() + timedelta(hours=1)
+        app._actualizar_etiqueta_auto()
+        self.assertEqual(
+            str(app.etiqueta_auto.cget("text")),
+            "Auto post: waiting to post today",
+        )
+        self.cliente.error = pi.requests.exceptions.ConnectionError("sin red")
+        self.intentar()
+        app._actualizar_etiqueta_auto()
+        self.assertEqual(
+            str(app.etiqueta_auto.cget("text")),
+            "Auto post: waiting to post today",
+        )
+        self.cliente.error = None
+        self.intentar(self.momento() + timedelta(hours=1, minutes=5))
+        app._actualizar_etiqueta_auto()
+        texto = str(app.etiqueta_auto.cget("text"))
+        self.assertTrue(texto.startswith("Next auto post: "), texto)
+
+
+class PruebaPublicar(BaseConFalsos):
+    """Camino de publicar: revision, feed, carrusel, historia, tandas y fallos."""
+
+    def setUp(self):
+        super().setUp()
+        self.carpeta = self.carpeta_nueva("publicar")
+        self.app.var_carpeta.set(str(self.carpeta))
+
+    def con_fotos(self, *nombres):
+        rutas = [
+            str(self.crear_foto(f"{self.carpeta.name}/{nombre}"))
+            for nombre in nombres
+        ]
+        self.usar_fotos(*rutas)
+        return rutas
+
+    def test_sin_cuenta_avisa(self):
+        self.con_fotos("foto1.jpg")
+        self.app.cliente = None
+        self.app.publicar()
+        self.assertIsNone(self.revision())
+        self.assertEqual(self.dialogos[-1][0], "showinfo")
+        self.assertEqual(self.dialogos[-1][1][0], "No account")
+        self.assertEqual(self.cliente.subidas, [])
+
+    def test_sin_fotos_avisa(self):
+        self.app.publicar()
+        self.assertIsNone(self.revision())
+        self.assertEqual(self.dialogos[-1][1][0], "No photos")
+        self.assertEqual(self.cliente.subidas, [])
+
+    def test_texto_demasiado_largo_avisa(self):
+        self.con_fotos("foto1.jpg")
+        self.app.texto.insert("1.0", "x" * (pi.MAX_TEXTO + 1))
+        self.app.publicar()
+        self.assertIsNone(self.revision())
+        self.assertEqual(self.dialogos[-1][1][0], "Text too long")
+        self.assertEqual(self.cliente.subidas, [])
+
+    def test_firma_activa_vacia_avisa(self):
+        app = self.app
+        self.con_fotos("foto1.jpg")
+        app.var_firma.set(True)
+        app.entrada_firma.delete(0, "end")
+        app.var_firma_logo.set(False)
+        app.publicar()
+        self.assertIsNone(self.revision())
+        self.assertEqual(self.dialogos[-1][1][0], "Missing signature")
+        self.assertEqual(self.cliente.subidas, [])
+
+    def test_cancelar_la_revision_no_publica(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg")
+        app.texto.insert("1.0", "Hola")
+        app.publicar()
+        self.assertIsNotNone(self.revision())
+        self.tocar_revision("Back")
+        self.atender_cola()
+        self.assertIsNone(self.revision())
+        self.assertIsNone(app._ventana_revision)
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(app.fotos, rutas)
+        self.assertEqual(app.publicadas, {})
+        self.assertEqual(self.finales, [])
+
+    def test_publicar_una_foto(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg")
+        self.publicar(texto="Hola mundo")
+        self.assertEqual(len(self.cliente.subidas), 1)
+        archivo, texto = self.cliente.subidas[0]
+        self.assertEqual(texto, "Hola mundo")
+        self.assertTrue(archivo.endswith(".jpg"), archivo)
+        self.assertNotEqual(archivo, rutas[0])
+        self.assertEqual(app.fotos, [])
+        self.assertIn(app._clave_ruta(rutas[0]), app.publicadas)
+        self.assertEqual(app.publicadas[app._clave_ruta(rutas[0])], "CODIGO")
+        self.assertEqual(app.posts_dia, 1)
+        lineas = pi.POSTED_FILE.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lineas), 1)
+        self.assertIn("CODIGO" + chr(9) + rutas[0], lineas[0])
+        posts = pi.POSTS_FILE.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(posts), 1)
+        self.assertTrue(posts[0].endswith(chr(9) + "1"), posts[0])
+        self.assertIn("CODIGO" + chr(9) + "123456", posts[0])
+        self.assertTrue(
+            any("The post is published." in t for t in self.finales)
+        )
+        self.assertEqual(app._texto_fallo(), "")
+        self.assertEqual(self.avisos, [])
+        self.assertFalse(app.ocupado)
+
+    def test_publicar_carrusel(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg", "foto2.jpg", "foto3.jpg")
+        self.publicar(texto="Tres fotos")
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(len(self.cliente.carruseles), 1)
+        archivos, texto = self.cliente.carruseles[0]
+        self.assertEqual(len(archivos), 3)
+        self.assertEqual(len(set(archivos)), 3)
+        self.assertEqual(texto, "Tres fotos")
+        self.assertEqual(app.fotos, [])
+        for ruta in rutas:
+            self.assertIn(app._clave_ruta(ruta), app.publicadas)
+        self.assertEqual(app.posts_dia, 1)
+        posts = pi.POSTS_FILE.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(posts), 1)
+        self.assertTrue(posts[0].endswith(chr(9) + "3"), posts[0])
+        self.assertTrue(
+            any("The post is published." in t for t in self.finales)
+        )
+
+    def test_publicar_historia(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg")
+        self.publicar(texto="Historia", destino="historia")
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(len(self.cliente.historias), 1)
+        self.assertEqual(self.cliente.historias[0][1], "Historia")
+        self.assertEqual(app.fotos, [])
+        self.assertIn(app._clave_ruta(rutas[0]), app.publicadas)
+        self.assertEqual(app.posts_dia, 1)
+
+    def test_historia_con_varias_fotos_solo_la_primera(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg", "foto2.jpg")
+        self.publicar(texto="Historia", destino="historia")
+        self.assertIn(
+            "Only the first photo goes to the story.",
+            app.registro.get("1.0", "end"),
+        )
+        self.assertEqual(len(self.cliente.historias), 1)
+        self.assertEqual(app.fotos, [rutas[1]])
+        self.assertIn(app._clave_ruta(rutas[0]), app.publicadas)
+        self.assertNotIn(app._clave_ruta(rutas[1]), app.publicadas)
+        self.assertEqual(app.posts_dia, 1)
+
+    def test_una_foto_por_post_usa_texto_propio_y_pausa(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg", "foto2.jpg")
+        app.var_pausa.set(1)
+        app.textos_fotos[rutas[1]] = "Texto dos"
+        with mock.patch.object(app, "_pausa", side_effect=self.pausar):
+            self.publicar(texto="Comun", destino="separadas")
+        self.assertEqual(len(self.cliente.subidas), 2)
+        self.assertEqual(self.cliente.subidas[0][1], "Comun")
+        self.assertEqual(self.cliente.subidas[1][1], "Texto dos")
+        self.assertEqual(self.pausas, [60.0])
+        self.assertEqual(self.cliente.revisar_sesion, 1)
+        self.assertIn(
+            "The session is still good: the batch starts.",
+            app.registro.get("1.0", "end"),
+        )
+        self.assertEqual(app.fotos, [])
+        self.assertEqual(app.posts_dia, 2)
+        for ruta in rutas:
+            self.assertIn(app._clave_ruta(ruta), app.publicadas)
+        self.assertTrue(
+            any("2 of 2 photos posted." in t for t in self.finales)
+        )
+
+    def test_una_por_dia_espera_hasta_el_dia_siguiente(self):
+        app = self.app
+        self.con_fotos("foto1.jpg", "foto2.jpg")
+        app.var_pausa_unidad.set("day(s)")
+        app.var_pausa_hora.set("11")
+        with mock.patch.object(app, "_pausa", side_effect=self.pausar):
+            self.publicar(texto="Comun", destino="separadas")
+        self.assertEqual(len(self.cliente.subidas), 2)
+        self.assertEqual(len(self.pausas), 1)
+        self.assertGreater(self.pausas[0], 0)
+        self.assertIn(
+            "Next photo tomorrow at 11:00",
+            app.registro.get("1.0", "end"),
+        )
+        self.assertEqual(app.posts_dia, 2)
+        self.assertEqual(app.fotos, [])
+        self.assertEqual(len(app.publicadas), 2)
+
+    def test_fallo_en_la_segunda_marca_solo_la_fallida(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg", "foto2.jpg")
+        app.var_pausa.set(1)
+
+        def fallar_en_la_segunda():
+            if len(self.cliente.subidas) >= 2:
+                self.cliente.error = pi.requests.exceptions.ConnectionError(
+                    "sin red"
+                )
+
+        self.cliente.al_publicar = fallar_en_la_segunda
+        with mock.patch.object(app, "_pausa", side_effect=self.pausar):
+            self.publicar(texto="Comun", destino="separadas")
+        self.assertEqual(len(self.cliente.subidas), 2)
+        self.assertEqual(app.fotos, [rutas[1]])
+        self.assertEqual(app.fallidas, {app._clave_ruta(rutas[1])})
+        self.assertNotIn(app._clave_ruta(rutas[0]), app.fallidas)
+        self.assertIn(app._clave_ruta(rutas[0]), app.publicadas)
+        self.assertNotIn(app._clave_ruta(rutas[1]), app.publicadas)
+        self.assertEqual(app.posts_dia, 1)
+        self.assertIn("1 photo(s) failed to post", app._texto_fallo())
+        self.assertIn("No internet connection", app._texto_fallo())
+        self.assertEqual(len(self.avisos), 1)
+        self.assertIn("1 photo(s) failed", self.avisos[0])
+        self.assertTrue(
+            any("1 of 2 photos posted. 1 failed." in t for t in self.finales)
+        )
+
+    def test_fallo_al_publicar_una_foto_y_reintentar_fallidas(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg")
+        self.cliente.error = pi.requests.exceptions.ConnectionError("sin red")
+        self.publicar(texto="Hola")
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app.fotos, rutas)
+        self.assertEqual(app.fallidas, {app._clave_ruta(rutas[0])})
+        self.assertEqual(app.publicadas, {})
+        self.assertEqual(app.posts_dia, 0)
+        self.assertFalse(pi.POSTED_FILE.exists())
+        self.assertIn("1 photo(s) failed to post", app._texto_fallo())
+        self.assertEqual(len(self.avisos), 1)
+        self.assertFalse(app.ocupado)
+
+        self.cliente.error = None
+        app.reintentar_fallidos()
+        self.assertIsNotNone(self.revision())
+        self.tocar_revision("Post")
+        self.atender_cola()
+        self.assertEqual(len(self.cliente.subidas), 2)
+        self.assertEqual(app.fallidas, set())
+        self.assertEqual(app.fotos, [])
+        self.assertEqual(app._texto_fallo(), "")
+        self.assertIn(app._clave_ruta(rutas[0]), app.publicadas)
+        self.assertEqual(app.posts_dia, 1)
+        self.assertEqual(self.cliente.revisar_sesion, 0)
+
+    def test_sesion_caducada_en_lote_no_publica(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg", "foto2.jpg")
+        self.cliente.error_sesion = pi.LoginRequired("expirada")
+        app.var_pausa.set(1)
+        with mock.patch.object(app, "_pausa", side_effect=self.pausar):
+            self.publicar(texto="Comun", destino="separadas")
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(self.cliente.revisar_sesion, 1)
+        self.assertEqual(app.fotos, rutas)
+        self.assertEqual(len(app.fallidas), 2)
+        self.assertEqual(app.publicadas, {})
+        self.assertEqual(app.posts_dia, 0)
+        self.assertFalse(pi.POSTED_FILE.exists())
+        self.assertIn("Session expired", app._texto_fallo())
+        self.assertEqual(self.dialogos[-1][1][0], "Session")
+        self.assertIn(
+            "Instagram closed the session", self.dialogos[-1][1][1]
+        )
+
+    def test_sin_red_al_comprobar_la_sesion_del_lote(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg", "foto2.jpg")
+        self.cliente.error_sesion = (
+            pi.requests.exceptions.ConnectionError("sin red")
+        )
+        app.var_pausa.set(1)
+        with mock.patch.object(app, "_pausa", side_effect=self.pausar):
+            self.publicar(texto="Comun", destino="separadas")
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(app.fotos, rutas)
+        self.assertEqual(len(app.fallidas), 2)
+        self.assertEqual(app.posts_dia, 0)
+        self.assertFalse(pi.POSTED_FILE.exists())
+        self.assertIn("No internet connection", app._texto_fallo())
+        self.assertEqual(self.dialogos[-1][1][0], "Session")
+        self.assertIn(
+            "could not check the session", self.dialogos[-1][1][1]
+        )
+
+    def test_tope_diario_espera_al_dia_siguiente(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg")
+        app.tope_dia = 1
+        app.posts_dia = 1
+        with mock.patch.object(app, "_pausa",
+                               side_effect=self.pausar_y_soltar_tope):
+            self.publicar(texto="Hola")
+        self.assertEqual(len(self.pausas), 1)
+        self.assertGreater(self.pausas[0], 0)
+        log = app.registro.get("1.0", "end")
+        self.assertIn("Daily limit reached (1 posts)", log)
+        self.assertIn("A new day started: the batch goes on.", log)
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app.fotos, [])
+        self.assertEqual(app.posts_dia, 1)
+        self.assertIn(app._clave_ruta(rutas[0]), app.publicadas)
+
+    def test_detener_tanda_corta_el_lote(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg", "foto2.jpg")
+        app.var_pausa.set(1)
+
+        def detener_despues_de_la_primera():
+            if len(self.cliente.subidas) >= 1:
+                app.detener.set()
+
+        self.cliente.al_publicar = detener_despues_de_la_primera
+        with mock.patch.object(app, "_pausa", side_effect=self.pausar):
+            self.publicar(texto="Comun", destino="separadas")
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(self.pausas, [])
+        self.assertEqual(app.fotos, [rutas[1]])
+        self.assertIn(app._clave_ruta(rutas[0]), app.publicadas)
+        self.assertNotIn(app._clave_ruta(rutas[1]), app.publicadas)
+        self.assertEqual(app.posts_dia, 1)
+        self.assertTrue(
+            any("Batch stopped before the end." in t for t in self.finales)
+        )
+
+    def test_hashtags_se_agregan_al_texto_publicado(self):
+        app = self.app
+        rutas = self.con_fotos("foto1.jpg")
+        app.hashtags = ["#uno", "#dos", "#tres"]
+        app.hashtags_por_post = 2
+        app.hashtags_turno = 0
+        app.var_hashtags.set(True)
+        self.publicar(texto="Hola")
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(self.cliente.subidas[0][1], "Hola\n\n#uno #dos")
+        self.assertEqual(app.hashtags_turno, 2)
+        self.assertIn(app._clave_ruta(rutas[0]), app.publicadas)
+
+
+class FalsaRespuesta:
+    """Respuesta de red falsa para las pruebas de la actualizacion."""
+
+    def __init__(self, datos=b"", estado=200, cabeceras=None,
+                 json_datos=None):
+        self.datos = datos
+        self.status_code = estado
+        self.headers = cabeceras or {}
+        self._json = json_datos
+
+    @property
+    def text(self):
+        return self.datos.decode("utf-8", "replace")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise pi.requests.exceptions.HTTPError(
+                f"HTTP {self.status_code}"
+            )
+
+    def iter_content(self, chunk_size=1):
+        for inicio in range(0, len(self.datos), chunk_size):
+            yield self.datos[inicio:inicio + chunk_size]
+
+    def json(self):
+        return self._json
+
+
+class PruebaHash(unittest.TestCase):
+    """SHA256 publicado en la release y en SUMAS.txt."""
+
+    def test_sha256_de_archivo(self):
+        with tempfile.TemporaryDirectory(prefix="snaply_hash_") as carpeta:
+            ruta = Path(carpeta) / "dato.bin"
+            datos = b"SnaplyAI" * 1000
+            ruta.write_bytes(datos)
+            self.assertEqual(
+                pi.sha256_archivo(ruta),
+                hashlib.sha256(datos).hexdigest(),
+            )
+
+    def test_limpiar_hash(self):
+        valor = "A" * 64
+        self.assertEqual(pi.limpiar_hash(valor), "a" * 64)
+        self.assertEqual(
+            pi.limpiar_hash("sha256:" + valor), "a" * 64
+        )
+        self.assertEqual(pi.limpiar_hash("`" + valor + "`"), "a" * 64)
+        for malo in ("", "abc", "z" * 64, None, "a" * 63, "a" * 65):
+            self.assertEqual(pi.limpiar_hash(malo), "")
+
+    def test_hash_en_la_tabla_de_la_release(self):
+        bueno = "1" * 64
+        otro = "2" * 64
+        nl = chr(10)
+        notas = nl.join([
+            "SnaplyAI 9.9 for Windows.",
+            "",
+            "## Check that the file arrived complete (SHA256)",
+            "",
+            "| File | SHA256 |",
+            "| --- | --- |",
+            f"| SnaplyAI.exe | `{otro}` |",
+            f"| SnaplyAI-Setup.exe | `{bueno}` |",
+            "",
+            "In Windows, run:",
+            "",
+            "```",
+            "certutil -hashfile SnaplyAI-Setup.exe SHA256",
+            "```",
+            "",
+        ])
+        self.assertEqual(
+            pi.sha256_publicado(notas, "SnaplyAI-Setup.exe"), bueno
+        )
+        self.assertEqual(
+            pi.sha256_publicado(notas, "snaplyai-setup.exe"), bueno
+        )
+        self.assertEqual(pi.sha256_publicado(notas, "SnaplyAI.exe"), otro)
+        self.assertEqual(pi.sha256_publicado(notas, "otro.exe"), "")
+        self.assertEqual(pi.sha256_publicado("", "SnaplyAI-Setup.exe"), "")
+        self.assertEqual(pi.sha256_publicado(notas, ""), "")
+
+    def test_hash_en_sumas_txt(self):
+        bueno = "3" * 64
+        otro = "4" * 64
+        nl = chr(10)
+        texto = nl.join([
+            f"{otro}  SnaplyAI.exe",
+            f"{bueno} *SnaplyAI-Setup.exe",
+            "",
+        ])
+        self.assertEqual(
+            pi.sha256_publicado(texto, "SnaplyAI-Setup.exe"), bueno
+        )
+        self.assertEqual(pi.sha256_publicado(texto, "SnaplyAI.exe"), otro)
+
+
+class PruebaActualizacion(BaseConFalsos):
+    """Actualizacion: SHA256 publicado, descarga y comprobacion previa."""
+
+    def setUp(self):
+        super().setUp()
+        app = self.app
+        app._version_nueva = "9.9"
+        app._url_version = (
+            "https://github.com/Yok333/SnaplyAI/releases/tag/v9.9"
+        )
+        app._url_instalador = "https://ejemplo/SnaplyAI-Setup.exe"
+        app._tamano_instalador = 0
+        app._hash_instalador = ""
+        app._actualizando = False
+        app._saliendo = False
+
+    def mensajes(self):
+        salida = []
+        while True:
+            try:
+                salida.append(self.app.cola.get_nowait())
+            except queue.Empty:
+                break
+        return salida
+
+    def test_bajar_con_hash_correcto(self):
+        datos = b"SnaplyAI setup de prueba" * 100
+        bueno = hashlib.sha256(datos).hexdigest()
+        destino = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        respuesta = FalsaRespuesta(
+            datos=datos,
+            cabeceras={"Content-Length": str(len(datos))},
+        )
+        with mock.patch.object(pi.requests, "get", return_value=respuesta):
+            self.app._bajar_actualizacion(
+                self.app._url_instalador, destino, len(datos), bueno
+            )
+        salida = self.mensajes()
+        self.assertEqual(
+            salida[0], ("actualizacion", ("progreso", 100))
+        )
+        self.assertEqual(
+            salida[-1], ("actualizacion", ("listo", str(destino)))
+        )
+        self.assertEqual(destino.read_bytes(), datos)
+
+    def test_bajar_con_hash_incorrecto_borra_el_archivo(self):
+        datos = b"SnaplyAI setup de prueba" * 100
+        destino = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        respuesta = FalsaRespuesta(datos=datos)
+        with mock.patch.object(pi.requests, "get", return_value=respuesta):
+            self.app._bajar_actualizacion(
+                self.app._url_instalador, destino, len(datos), "0" * 64
+            )
+        salida = self.mensajes()
+        self.assertEqual(salida[-1], ("actualizacion", ("hash", "")))
+        self.assertFalse(destino.exists())
+
+    def test_bajar_sin_hash_publicado_no_instala(self):
+        datos = b"SnaplyAI setup de prueba" * 100
+        destino = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        respuesta = FalsaRespuesta(datos=datos)
+        with mock.patch.object(pi.requests, "get", return_value=respuesta):
+            self.app._bajar_actualizacion(
+                self.app._url_instalador, destino, len(datos), ""
+            )
+        salida = self.mensajes()
+        self.assertEqual(salida[-1], ("actualizacion", ("hash", "")))
+        self.assertFalse(destino.exists())
+
+    def test_bajar_tamano_incorrecto_no_instala(self):
+        datos = b"SnaplyAI setup de prueba" * 100
+        bueno = hashlib.sha256(datos).hexdigest()
+        destino = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        respuesta = FalsaRespuesta(datos=datos)
+        with mock.patch.object(pi.requests, "get", return_value=respuesta):
+            self.app._bajar_actualizacion(
+                self.app._url_instalador, destino, len(datos) + 1, bueno
+            )
+        salida = self.mensajes()
+        self.assertEqual(salida[-1][0], "actualizacion")
+        self.assertEqual(salida[-1][1][0], "error")
+        self.assertFalse(destino.exists())
+
+    def test_atender_listo_instala_con_hash_correcto(self):
+        app = self.app
+        datos = b"SnaplyAI setup" * 50
+        ruta = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        ruta.write_bytes(datos)
+        app._hash_instalador = hashlib.sha256(datos).hexdigest()
+        llamadas = []
+
+        def popen(args, **kwargs):
+            llamadas.append((args, kwargs))
+            return object()
+
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea), \
+             mock.patch.object(pi.subprocess, "Popen", side_effect=popen), \
+             mock.patch.object(app.raiz, "after", return_value="x"):
+            app._atender_actualizacion(("listo", str(ruta)))
+            self.assertEqual(llamadas, [])
+            self.assertEqual(
+                app.boton_actualizar.cget("text"), "Backing up..."
+            )
+            self.atender_cola()
+        self.assertEqual(len(llamadas), 1)
+        args = llamadas[0][0]
+        self.assertEqual(args[0], str(ruta))
+        self.assertIn("--update", args)
+        self.assertIn("--dest", args)
+        self.assertTrue(app._saliendo)
+        self.assertFalse(app._actualizando)
+        self.assertIn("Installing it now", app.registro.get("1.0", "end"))
+        self.assertEqual(self.dialogos, [])
+
+    def test_atender_listo_con_hash_incorrecto_no_ejecuta(self):
+        app = self.app
+        datos = b"SnaplyAI setup" * 50
+        ruta = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        ruta.write_bytes(datos)
+        app._hash_instalador = "0" * 64
+        with mock.patch.object(pi.subprocess, "Popen") as popen, \
+             mock.patch.object(app.raiz, "after", return_value="x"):
+            app._atender_actualizacion(("listo", str(ruta)))
+        popen.assert_not_called()
+        self.assertFalse(app._saliendo)
+        self.assertFalse(app._actualizando)
+        self.assertTrue(
+            any("SHA256" in str(dialogo[1]) for dialogo in self.dialogos)
+        )
+        self.assertIn(
+            "does not match the SHA256", app.registro.get("1.0", "end")
+        )
+
+    def test_instalar_sin_hash_publicado_no_baja(self):
+        app = self.app
+        app._hash_instalador = ""
+        app._tamano_instalador = 10
+        with mock.patch.object(pi.os, "startfile", create=True) as startfile, \
+             mock.patch.object(pi.requests, "get") as get, \
+             mock.patch.object(pi.threading, "Thread") as hilo:
+            app.instalar_actualizacion()
+        get.assert_not_called()
+        hilo.assert_not_called()
+        startfile.assert_called_once_with(app._url_version)
+        self.assertFalse(app._actualizando)
+        self.assertTrue(
+            any("SHA256" in str(dialogo[1]) for dialogo in self.dialogos)
+        )
+
+    def test_actualizacion_completa_verifica_e_instala(self):
+        app = self.app
+        datos = b"SnaplyAI setup completo" * 200
+        bueno = hashlib.sha256(datos).hexdigest()
+        app._tamano_instalador = len(datos)
+        app._hash_instalador = bueno
+        respuesta = FalsaRespuesta(
+            datos=datos,
+            cabeceras={"Content-Length": str(len(datos))},
+        )
+        llamadas = []
+
+        def popen(args, **kwargs):
+            llamadas.append(args)
+            return object()
+
+        with mock.patch.object(pi.requests, "get", return_value=respuesta), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea), \
+             mock.patch.object(pi.tempfile, "gettempdir",
+                               return_value=str(self._tmp)), \
+             mock.patch.object(pi.subprocess, "Popen", side_effect=popen), \
+             mock.patch.object(app.raiz, "after", return_value="x"):
+            app.instalar_actualizacion()
+            self.atender_cola()
+        self.assertFalse(app._actualizando)
+        self.assertEqual(len(llamadas), 1)
+        self.assertEqual(
+            llamadas[0][0], str(self._tmp / "SnaplyAI-Setup-9.9.exe")
+        )
+        self.assertTrue(app._saliendo)
+        self.assertEqual(self.dialogos, [])
+
+    def test_actualizacion_con_hash_incorrecto_no_ejecuta(self):
+        app = self.app
+        datos = b"SnaplyAI setup completo" * 200
+        app._tamano_instalador = len(datos)
+        app._hash_instalador = "0" * 64
+        respuesta = FalsaRespuesta(
+            datos=datos,
+            cabeceras={"Content-Length": str(len(datos))},
+        )
+        with mock.patch.object(pi.requests, "get", return_value=respuesta), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea), \
+             mock.patch.object(pi.tempfile, "gettempdir",
+                               return_value=str(self._tmp)), \
+             mock.patch.object(pi.subprocess, "Popen") as popen, \
+             mock.patch.object(app.raiz, "after", return_value="x"):
+            app.instalar_actualizacion()
+            self.atender_cola()
+        popen.assert_not_called()
+        self.assertFalse(app._saliendo)
+        self.assertFalse(app._actualizando)
+        self.assertFalse((self._tmp / "SnaplyAI-Setup-9.9.exe").exists())
+        self.assertTrue(
+            any("SHA256" in str(dialogo[1]) for dialogo in self.dialogos)
+        )
+
+    def test_instalar_hace_la_copia_de_datos_antes_de_ejecutar(self):
+        app = self.app
+        shutil.rmtree(pi.BACKUPS_DIR, ignore_errors=True)
+        shutil.rmtree(pi.DATA_DIR, ignore_errors=True)
+        pi.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        (pi.DATA_DIR / "marca.txt").write_text("dato", encoding="utf-8")
+        datos = b"SnaplyAI setup" * 50
+        ruta = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        ruta.write_bytes(datos)
+        app._hash_instalador = hashlib.sha256(datos).hexdigest()
+        antes = []
+
+        def popen(args, **kwargs):
+            antes.append(len(list(pi.BACKUPS_DIR.glob("datos-*.zip"))))
+            return object()
+
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea), \
+             mock.patch.object(pi.subprocess, "Popen", side_effect=popen), \
+             mock.patch.object(app.raiz, "after", return_value="x"):
+            app._atender_actualizacion(("listo", str(ruta)))
+            self.assertEqual(antes, [])
+            self.assertTrue(app._actualizando)
+            self.atender_cola()
+        self.assertEqual(antes, [1])
+        self.assertFalse(app._actualizando)
+        copias = list(pi.BACKUPS_DIR.glob("datos-*.zip"))
+        self.assertEqual(len(copias), 1)
+        with zipfile.ZipFile(copias[0]) as copia:
+            self.assertIn("marca.txt", copia.namelist())
+        self.assertEqual(app._copia_auto, "2026-12-24")
+        self.assertTrue(app._saliendo)
+
+    def test_si_falla_la_copia_no_instala(self):
+        app = self.app
+        datos = b"SnaplyAI setup" * 50
+        ruta = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        ruta.write_bytes(datos)
+        app._hash_instalador = hashlib.sha256(datos).hexdigest()
+        with mock.patch.object(pi, "hacer_copia_automatica",
+                               side_effect=OSError("sin espacio")), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea), \
+             mock.patch.object(pi.subprocess, "Popen") as popen, \
+             mock.patch.object(app.raiz, "after", return_value="x"):
+            app._atender_actualizacion(("listo", str(ruta)))
+            self.atender_cola()
+        popen.assert_not_called()
+        self.assertFalse(app._saliendo)
+        self.assertFalse(app._actualizando)
+        self.assertFalse(app._copia_haciendo)
+        self.assertEqual(app._copia_auto, "")
+        self.assertTrue(
+            any("backup" in str(dialogo[1]) for dialogo in self.dialogos)
+        )
+        self.assertIn(
+            "Could not make the backup", app.registro.get("1.0", "end")
+        )
+
+    def datos_release(self, cuerpo, asset_extra=None):
+        instalador = {
+            "name": "SnaplyAI-Setup.exe",
+            "browser_download_url": "https://ejemplo/SnaplyAI-Setup.exe",
+            "size": 20,
+        }
+        instalador.update(asset_extra or {})
+        return {
+            "tag_name": "v9.9",
+            "html_url": (
+                "https://github.com/Yok333/SnaplyAI/releases/tag/v9.9"
+            ),
+            "body": cuerpo,
+            "assets": [
+                {
+                    "name": "SnaplyAI.exe",
+                    "browser_download_url": "https://ejemplo/SnaplyAI.exe",
+                    "size": 10,
+                },
+                instalador,
+            ],
+        }
+
+    def probar_revision(self, datos, respuesta_get=None):
+        app = self.app
+        respuesta = FalsaRespuesta(json_datos=datos)
+        conseguir = respuesta_get or (lambda url, **_k: respuesta)
+        revisar = type(self)._guardar_version
+        with mock.patch.object(pi.requests, "get", side_effect=conseguir), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            revisar(app)
+            self.atender_cola()
+
+    def test_revisar_version_toma_el_hash_de_las_notas(self):
+        app = self.app
+        bueno = "a" * 64
+        notas = chr(10).join([
+            "| File | SHA256 |",
+            "| --- | --- |",
+            f"| SnaplyAI-Setup.exe | `{bueno}` |",
+        ])
+        self.probar_revision(self.datos_release(notas))
+        self.assertEqual(app._version_nueva, "9.9")
+        self.assertEqual(
+            app._url_instalador, "https://ejemplo/SnaplyAI-Setup.exe"
+        )
+        self.assertEqual(app._tamano_instalador, 20)
+        self.assertEqual(app._hash_instalador, bueno)
+        self.assertTrue(app.boton_actualizar.winfo_manager())
+
+    def test_revisar_version_usa_el_digest_del_asset(self):
+        app = self.app
+        bueno = "b" * 64
+        datos = self.datos_release(
+            "Sin tabla de hashes.", {"digest": "sha256:" + bueno}
+        )
+        self.probar_revision(datos)
+        self.assertEqual(app._hash_instalador, bueno)
+
+    def test_revisar_version_usa_sumas_txt_si_no_hay_hash(self):
+        app = self.app
+        bueno = "c" * 64
+        datos = self.datos_release("Sin tabla de hashes.")
+        datos["assets"].append({
+            "name": "SUMAS.txt",
+            "browser_download_url": "https://ejemplo/SUMAS.txt",
+            "size": 80,
+        })
+        sumas = f"{bueno}  SnaplyAI-Setup.exe{chr(10)}"
+
+        def responder(url, **_kwargs):
+            if url == pi.URL_ULTIMA_VERSION:
+                return FalsaRespuesta(json_datos=datos)
+            return FalsaRespuesta(datos=sumas.encode("utf-8"))
+
+        self.probar_revision(datos, responder)
+        self.assertEqual(app._hash_instalador, bueno)
+
+    def test_revisar_version_sin_hash_publicado(self):
+        app = self.app
+        self.probar_revision(self.datos_release("Sin tabla de hashes."))
+        self.assertEqual(app._version_nueva, "9.9")
+        self.assertEqual(
+            app._url_instalador, "https://ejemplo/SnaplyAI-Setup.exe"
+        )
+        self.assertEqual(app._hash_instalador, "")
+
+
+class PruebaCopias(BaseConFalsos):
+    """Copias automaticas de datos: semanal, antes de actualizar y ultimas 3."""
+
+    def setUp(self):
+        super().setUp()
+        self.copias = pi.BACKUPS_DIR
+        self.datos = pi.DATA_DIR
+        shutil.rmtree(self.copias, ignore_errors=True)
+        shutil.rmtree(self.datos, ignore_errors=True)
+        self.datos.mkdir(parents=True, exist_ok=True)
+        (self.datos / "ajustes.json").write_text(
+            '{"inicio": 1}', encoding="utf-8"
+        )
+        (self.datos / "ia").mkdir()
+        (self.datos / "ia" / "history.db").write_bytes(b"historial")
+
+    def test_copia_automatica_guarda_la_carpeta_datos(self):
+        ruta = pi.hacer_copia_automatica(self.reloj)
+        self.assertTrue(ruta.is_file())
+        self.assertEqual(ruta.parent, self.copias)
+        with zipfile.ZipFile(ruta) as copia:
+            nombres = set(copia.namelist())
+            self.assertIn("ajustes.json", nombres)
+            self.assertIn("ia/history.db", nombres)
+            self.assertEqual(copia.read("ajustes.json"), b'{"inicio": 1}')
+            self.assertEqual(copia.read("ia/history.db"), b"historial")
+
+    def test_conserva_las_ultimas_tres(self):
+        rutas = []
+        for dia in range(5):
+            rutas.append(
+                pi.hacer_copia_automatica(self.reloj + timedelta(days=dia))
+            )
+        quedan = sorted(self.copias.glob("datos-*.zip"))
+        self.assertEqual(len(quedan), 3)
+        self.assertEqual(quedan, rutas[-3:])
+        for vieja in rutas[:2]:
+            self.assertFalse(vieja.exists())
+        with zipfile.ZipFile(quedan[-1]) as copia:
+            self.assertFalse(
+                any(nombre.startswith("copias") for nombre in copia.namelist())
+            )
+
+    def test_no_toca_archivos_ajenos_en_copias(self):
+        self.copias.mkdir(parents=True, exist_ok=True)
+        mia = self.copias / "mia.zip"
+        mia.write_bytes(b"no tocar")
+        nota = self.copias / "nota.txt"
+        nota.write_text("hola", encoding="utf-8")
+        for dia in range(5):
+            pi.hacer_copia_automatica(self.reloj + timedelta(days=dia))
+        self.assertTrue(mia.is_file())
+        self.assertTrue(nota.is_file())
+        self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 3)
+
+    def test_misma_hora_no_se_pisa(self):
+        primera = pi.hacer_copia_automatica(self.reloj)
+        segunda = pi.hacer_copia_automatica(self.reloj)
+        self.assertNotEqual(primera, segunda)
+        self.assertTrue(primera.is_file())
+        self.assertTrue(segunda.is_file())
+        self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 2)
+
+    def test_copia_semanal_primera_vez_y_a_los_siete_dias(self):
+        app = self.app
+        self.assertEqual(app._copia_auto, "")
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            self.assertTrue(app._copia_semanal(self.reloj))
+            self.assertEqual(app._copia_auto, "")
+            self.assertTrue(app._copia_haciendo)
+            self.atender_cola()
+        self.assertFalse(app._copia_haciendo)
+        self.assertEqual(app._copia_auto, "2026-12-24")
+        guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(guardado.get("copia_auto"), "2026-12-24")
+        self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 1)
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            self.assertFalse(
+                app._copia_semanal(self.reloj + timedelta(days=6))
+            )
+            self.atender_cola()
+        self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 1)
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            self.assertTrue(
+                app._copia_semanal(self.reloj + timedelta(days=7))
+            )
+            self.atender_cola()
+        self.assertEqual(app._copia_auto, "2026-12-31")
+        self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 2)
+
+    def test_copia_semanal_con_fecha_mala_hace_la_copia(self):
+        app = self.app
+        app._copia_auto = "no-es-fecha"
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            self.assertTrue(app._copia_semanal(self.reloj))
+            self.atender_cola()
+        self.assertEqual(app._copia_auto, "2026-12-24")
+        self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 1)
+
+    def test_revisar_copia_automatica_guarda_y_reprograma(self):
+        app = self.app
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            app._revisar_copia_automatica()
+            self.assertIsNotNone(app._id_copia)
+            self._cancelar_timers()
+            self.atender_cola()
+        copias = list(self.copias.glob("datos-*.zip"))
+        self.assertEqual(len(copias), 1)
+        self.assertEqual(app._copia_auto, "2026-12-24")
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            app._revisar_copia_automatica()
+            self._cancelar_timers()
+            self.atender_cola()
+        self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 1)
+
+    def test_la_copia_en_hilo_no_toca_la_interfaz(self):
+        app = self.app
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea), \
+             mock.patch.object(app, "escribir",
+                               side_effect=AssertionError("UI")), \
+             mock.patch.object(app, "estado",
+                               side_effect=AssertionError("UI")), \
+             mock.patch.object(app, "_guardar_ajustes",
+                               side_effect=AssertionError("UI")), \
+             mock.patch.object(app, "_atender_copia",
+                               side_effect=AssertionError("UI")):
+            self.assertTrue(app._empezar_copia(ahora=self.reloj))
+        self.assertTrue(app._copia_haciendo)
+        self.assertEqual(app._copia_auto, "")
+        pendientes = list(app.cola.queue)
+        self.assertEqual([tipo for tipo, _ in pendientes], ["copia"])
+        tipo, dato = pendientes[0]
+        self.assertEqual(dato["fecha"], "2026-12-24")
+        self.assertEqual(dato["error"], "")
+        self.assertFalse(dato["actualizar"])
+        self.assertTrue(Path(dato["destino"]).is_file())
+        self.atender_cola()
+        self.assertFalse(app._copia_haciendo)
+        self.assertEqual(app._copia_auto, "2026-12-24")
+
+    def test_no_hay_dos_copias_a_la_vez(self):
+        app = self.app
+        self.atender_cola()
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            self.assertTrue(app._copia_semanal(self.reloj))
+            self.assertEqual(app.cola.qsize(), 1)
+            self.assertFalse(
+                app._copia_semanal(self.reloj + timedelta(days=8))
+            )
+            self.assertEqual(app.cola.qsize(), 1)
+            self.atender_cola()
+            self.assertFalse(app._copia_haciendo)
+            self.assertTrue(
+                app._copia_semanal(self.reloj + timedelta(days=8))
+            )
+            self.atender_cola()
+        self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 2)
+
+    def test_copia_semanal_fallida_avisa_y_reintenta(self):
+        app = self.app
+        with mock.patch.object(pi, "hacer_copia_automatica",
+                               side_effect=OSError("sin espacio")), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            self.assertTrue(app._copia_semanal(self.reloj))
+            self.atender_cola()
+        self.assertFalse(app._copia_haciendo)
+        self.assertEqual(app._copia_auto, "")
+        self.assertEqual(self.dialogos, [])
+        self.assertIn(
+            "Automatic backup: sin espacio", app.registro.get("1.0", "end")
+        )
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            self.assertTrue(app._copia_semanal(self.reloj))
+            self.atender_cola()
+        self.assertEqual(app._copia_auto, "2026-12-24")
+        self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 1)
+
+    def test_borra_zip_temporal_de_una_copia_cortada(self):
+        self.copias.mkdir(parents=True, exist_ok=True)
+        sobrante = self.copias / "datos-2026-12-20_090000.zip.tmp"
+        sobrante.write_bytes(b"medias")
+        ruta = pi.hacer_copia_automatica(self.reloj)
+        self.assertFalse(sobrante.exists())
+        self.assertTrue(ruta.is_file())
+
+    def test_actualizacion_espera_a_la_copia_semanal(self):
+        app = self.app
+        app._version_nueva = "9.9"
+        app._url_version = "https://ejemplo/release"
+        datos = b"SnaplyAI setup" * 50
+        ruta = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        ruta.write_bytes(datos)
+        app._hash_instalador = hashlib.sha256(datos).hexdigest()
+        llamadas = []
+
+        def popen(args, **kwargs):
+            llamadas.append(args)
+            return object()
+
+        with mock.patch.object(pi.threading, "Thread", HiloEnLinea), \
+             mock.patch.object(pi.subprocess, "Popen", side_effect=popen), \
+             mock.patch.object(app.raiz, "after", return_value="x"):
+            self.assertTrue(app._copia_semanal(self.reloj))
+            self.assertTrue(app._copia_haciendo)
+            app._atender_actualizacion(("listo", str(ruta)))
+            self.assertEqual(llamadas, [])
+            self.assertTrue(app._actualizando)
+            self.assertEqual(
+                app.boton_actualizar.cget("text"), "Backing up..."
+            )
+            self.assertEqual(app._copia_pendiente, ruta)
+            self.atender_cola()
+        self.assertEqual(len(llamadas), 1)
+        self.assertTrue(app._saliendo)
+        self.assertFalse(app._actualizando)
+        self.assertFalse(app._copia_haciendo)
+        self.assertIsNone(app._copia_pendiente)
+        self.assertEqual(app._copia_auto, "2026-12-24")
+        self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 2)
+        self.assertEqual(self.dialogos, [])
+
+    def test_copia_automatica_excluye_modelo_registros_y_clave(self):
+        (self.datos / "ia" / "local_ai").mkdir()
+        (self.datos / "ia" / "local_ai" / "modelo.gguf").write_bytes(
+            b"modelo" * 1000
+        )
+        (self.datos / "ia" / "logs").mkdir()
+        (self.datos / "ia" / "logs" / "local_ai.log").write_text(
+            "log", encoding="utf-8"
+        )
+        (self.datos / "actividad.txt").write_text("log", encoding="utf-8")
+        (self.datos / "actividad.old.txt").write_text("viejo", encoding="utf-8")
+        (self.datos / "clave.bin").write_bytes(b"secreto")
+        ruta = pi.hacer_copia_automatica(self.reloj)
+        with zipfile.ZipFile(ruta) as copia:
+            nombres = set(copia.namelist())
+        self.assertIn("ia/history.db", nombres)
+        self.assertIn("ajustes.json", nombres)
+        for prohibido in (
+            "ia/local_ai/modelo.gguf", "ia/logs/local_ai.log",
+            "actividad.txt", "actividad.old.txt", "clave.bin",
+        ):
+            self.assertNotIn(prohibido, nombres)
+
+    def test_copia_manual_guarda_todo(self):
+        (self.datos / "ia" / "local_ai").mkdir()
+        (self.datos / "ia" / "local_ai" / "modelo.gguf").write_bytes(b"modelo")
+        (self.datos / "clave.bin").write_bytes(b"secreto")
+        destino = self._tmp / "manual.zip"
+        nombres = pi.copiar_datos(destino)
+        self.assertIn("ia/local_ai/modelo.gguf", nombres)
+        self.assertIn("clave.bin", nombres)
+        with zipfile.ZipFile(destino) as copia:
+            self.assertIn("ia/local_ai/modelo.gguf", copia.namelist())
+
+    def test_verificar_copia_detecta_daño_y_faltantes(self):
+        ruta = pi.hacer_copia_automatica(self.reloj)
+        with zipfile.ZipFile(ruta) as copia:
+            nombres = copia.namelist()
+        pi.verificar_copia(ruta, nombres)
+        with self.assertRaises(zipfile.BadZipFile):
+            pi.verificar_copia(ruta, nombres + ["falta.txt"])
+        mala = self._tmp / "mala.zip"
+        mala.write_bytes(b"no es un zip")
+        with self.assertRaises(zipfile.BadZipFile):
+            pi.verificar_copia(mala, [])
+        corrupta = self._tmp / "corrupta.zip"
+        with zipfile.ZipFile(corrupta, "w", zipfile.ZIP_STORED) as copia:
+            copia.writestr("dato.txt", "hola mundo")
+        corrupta.write_bytes(
+            corrupta.read_bytes().replace(b"hola mundo", b"XXXX mundo")
+        )
+        with self.assertRaises(zipfile.BadZipFile):
+            pi.verificar_copia(corrupta, ["dato.txt"])
+
+    def test_si_la_copia_sale_dañada_no_se_guarda(self):
+        with mock.patch.object(pi, "verificar_copia",
+                               side_effect=zipfile.BadZipFile("roto")):
+            with self.assertRaises(zipfile.BadZipFile):
+                pi.hacer_copia_automatica(self.reloj)
+        self.assertEqual(list(self.copias.glob("datos-*.zip")), [])
+        self.assertEqual(list(self.copias.glob("*.tmp")), [])
+
+    def test_copia_semanal_dañada_avisa_y_no_apunta_la_fecha(self):
+        app = self.app
+        with mock.patch.object(pi, "verificar_copia",
+                               side_effect=zipfile.BadZipFile("roto")), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            self.assertTrue(app._copia_semanal(self.reloj))
+            self.atender_cola()
+        self.assertEqual(app._copia_auto, "")
+        self.assertEqual(self.dialogos, [])
+        self.assertIn("Automatic backup: roto", app.registro.get("1.0", "end"))
+
+    def test_lista_de_copias_con_fecha_y_tamano(self):
+        primera = pi.hacer_copia_automatica(self.reloj - timedelta(days=1))
+        segunda = pi.hacer_copia_automatica(self.reloj)
+        copias = pi.copias_automaticas()
+        self.assertEqual([c[0] for c in copias], [segunda, primera])
+        self.assertEqual(copias[0][1], "2026-12-24 09:00")
+        self.assertEqual(copias[1][1], "2026-12-23 09:00")
+        self.assertEqual(copias[0][2], segunda.stat().st_size)
+        self.assertEqual(pi.fecha_copia("datos-2026-12-24_090000-2.zip"),
+                         "2026-12-24 09:00")
+        self.assertEqual(pi.tamano_texto(12), "12 B")
+        self.assertEqual(pi.tamano_texto(2048), "2 KB")
+        self.assertEqual(pi.tamano_texto(3 * 1024 * 1024), "3.0 MB")
+
+    def test_ventana_de_restaurar_muestra_las_tres_copias(self):
+        app = self.app
+        for dia in range(4):
+            pi.hacer_copia_automatica(self.reloj - timedelta(days=dia))
+        antes = set(app.raiz.winfo_children())
+        with mock.patch.object(app.raiz, "wait_window", return_value=None):
+            app.restaurar_copia()
+        nuevas = [w for w in app.raiz.winfo_children() if w not in antes]
+        self.assertEqual(len(nuevas), 1)
+        ventana = nuevas[0]
+        textos = []
+        botones = []
+
+        def recorrer(widget):
+            if isinstance(widget, ttk.Button):
+                botones.append(str(widget.cget("text")))
+            try:
+                textos.append(str(widget.cget("text")))
+            except tk.TclError:
+                pass
+            for hijo in widget.winfo_children():
+                recorrer(hijo)
+
+        recorrer(ventana)
+        ventana.destroy()
+        self.assertEqual(botones.count("Restore"), 3)
+        self.assertTrue(any("2026-12-24 09:00" in t for t in textos))
+        self.assertTrue(any("2026-12-22 09:00" in t for t in textos))
+        self.assertFalse(any("2026-12-21 09:00" in t for t in textos))
+        self.assertTrue(
+            any(t.endswith(" KB") or t.endswith(" B") for t in textos
+                if "2026-12-24 09:00" in t)
+        )
+
+    def test_restaurar_hace_copia_previa_y_devuelve_los_datos(self):
+        app = self.app
+        original = (self.datos / "ajustes.json").read_text(encoding="utf-8")
+        (self.datos / "borrador.txt").write_text("viejo", encoding="utf-8")
+        copia = pi.hacer_copia_automatica(self.reloj - timedelta(days=1))
+        (self.datos / "ajustes.json").write_text(
+            '{"cambio": 1}', encoding="utf-8"
+        )
+        (self.datos / "borrador.txt").unlink()
+        previas = set(self.copias.glob("datos-*.zip"))
+        self.assertTrue(app._restaurar_desde(copia))
+        self.assertEqual(
+            (self.datos / "ajustes.json").read_text(encoding="utf-8"),
+            original,
+        )
+        self.assertEqual(
+            (self.datos / "borrador.txt").read_text(encoding="utf-8"), "viejo"
+        )
+        despues = set(self.copias.glob("datos-*.zip"))
+        nuevas = sorted(despues - previas)
+        self.assertEqual(len(nuevas), 1)
+        with zipfile.ZipFile(nuevas[0]) as z:
+            self.assertEqual(z.read("ajustes.json"), b'{"cambio": 1}')
+        registro = app.registro.get("1.0", "end")
+        self.assertIn("Backup saved before restoring", registro)
+        self.assertIn("Backup restored", registro)
+
+    def test_restaurar_si_falla_la_copia_previa_no_toca_datos(self):
+        app = self.app
+        copia = pi.hacer_copia_automatica(self.reloj - timedelta(days=1))
+        (self.datos / "ajustes.json").write_text(
+            '{"cambio": 1}', encoding="utf-8"
+        )
+        with mock.patch.object(pi, "hacer_copia_automatica",
+                               side_effect=OSError("sin espacio")):
+            self.assertFalse(app._restaurar_desde(copia))
+        self.assertEqual(
+            (self.datos / "ajustes.json").read_text(encoding="utf-8"),
+            '{"cambio": 1}',
+        )
+        self.assertTrue(any("backup" in str(d[1]) for d in self.dialogos))
+        self.assertIn(
+            "Nothing was restored", app.etiqueta_estado.cget("text")
+        )
+
+    def test_restaurar_copia_dañada_no_cambia_los_datos(self):
+        app = self.app
+        mala = self._tmp / "mala.zip"
+        mala.write_bytes(b"no es un zip")
+        self.assertFalse(app._restaurar_desde(mala))
+        self.assertEqual(
+            (self.datos / "ajustes.json").read_text(encoding="utf-8"),
+            '{"inicio": 1}',
+        )
+        self.assertTrue(
+            any("could not be opened" in str(d[1]) for d in self.dialogos)
+        )
+
+    def test_restaurar_elegida_pide_confirmacion(self):
+        app = self.app
+        copia = pi.hacer_copia_automatica(self.reloj - timedelta(days=1))
+        (self.datos / "ajustes.json").write_text(
+            '{"cambio": 1}', encoding="utf-8"
+        )
+        with mock.patch.object(pi.messagebox, "askyesno", return_value=False):
+            app._restaurar_elegida(copia)
+        self.assertEqual(
+            (self.datos / "ajustes.json").read_text(encoding="utf-8"),
+            '{"cambio": 1}',
+        )
+        app._restaurar_elegida(copia)
+        self.assertEqual(
+            (self.datos / "ajustes.json").read_text(encoding="utf-8"),
+            '{"inicio": 1}',
+        )
+
+    def test_la_fecha_de_la_copia_se_guarda_en_ajustes(self):
+        app = self.app
+        app._copia_auto = "2026-12-20"
+        app._guardar_ajustes()
+        app._copia_auto = ""
+        app._cargar_ajustes()
+        self.assertEqual(app._copia_auto, "2026-12-20")
+
+
+class FalsoWinreg:
+    """Registro de Windows falso: guarda los valores en un diccionario."""
+
+    HKEY_CURRENT_USER = "HKCU"
+    KEY_SET_VALUE = 2
+    REG_SZ = 1
+
+    def __init__(self):
+        self.valores = {}
+        self.falla = False
+
+    def OpenKey(self, raiz, ruta, *args):
+        if self.falla:
+            raise OSError("sin acceso al registro")
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def QueryValueEx(self, clave, nombre):
+        if self.falla or nombre not in self.valores:
+            raise OSError("valor no encontrado")
+        return self.valores[nombre], self.REG_SZ
+
+    def SetValueEx(self, clave, nombre, reservado, tipo, valor):
+        if self.falla:
+            raise OSError("sin acceso al registro")
+        self.valores[nombre] = valor
+
+    def DeleteValue(self, clave, nombre):
+        if self.falla:
+            raise OSError("sin acceso al registro")
+        if nombre not in self.valores:
+            raise FileNotFoundError(nombre)
+        del self.valores[nombre]
+
+
+class PruebaInicio(BaseConFalsos):
+    """Arranque con Windows y arranque en la bandeja."""
+
+    def test_arranque_en_bandeja_con_argumento(self):
+        self.assertTrue(pi.pedir_bandeja(["--tray"]))
+        self.assertTrue(pi.pedir_bandeja(["foto.jpg", "--TRAY"]))
+        self.assertFalse(pi.pedir_bandeja([]))
+        self.assertFalse(pi.pedir_bandeja(["foto.jpg"]))
+
+    def test_inicio_con_windows_activa_y_quita(self):
+        falso = FalsoWinreg()
+        with mock.patch.object(pi, "winreg", falso):
+            self.assertFalse(pi.inicio_con_windows())
+            self.assertTrue(pi.poner_inicio_windows(True))
+            self.assertEqual(
+                falso.valores[pi.RUN_NOMBRE], pi.comando_inicio()
+            )
+            self.assertIn("--tray", pi.comando_inicio())
+            self.assertTrue(pi.inicio_con_windows())
+            self.assertTrue(pi.poner_inicio_windows(False))
+            self.assertNotIn(pi.RUN_NOMBRE, falso.valores)
+            self.assertFalse(pi.inicio_con_windows())
+            self.assertTrue(pi.poner_inicio_windows(False))
+
+    def test_inicio_con_windows_sin_acceso(self):
+        falso = FalsoWinreg()
+        falso.falla = True
+        with mock.patch.object(pi, "winreg", falso):
+            self.assertFalse(pi.inicio_con_windows())
+            self.assertFalse(pi.poner_inicio_windows(True))
+        with mock.patch.object(pi, "winreg", None):
+            self.assertFalse(pi.inicio_con_windows())
+            self.assertFalse(pi.poner_inicio_windows(True))
+
+    def test_casilla_arranque_cambia_el_registro(self):
+        app = self.app
+        falso = FalsoWinreg()
+        app.var_inicio.set(False)
+        with mock.patch.object(pi, "winreg", falso):
+            app.var_inicio.set(True)
+            app._cambiar_inicio()
+            self.assertIn(pi.RUN_NOMBRE, falso.valores)
+            self.assertIn(
+                "will start with Windows", app.registro.get("1.0", "end")
+            )
+            app.var_inicio.set(False)
+            app._cambiar_inicio()
+            self.assertNotIn(pi.RUN_NOMBRE, falso.valores)
+        falso.falla = True
+        app.var_inicio.set(True)
+        with mock.patch.object(pi, "winreg", falso):
+            app._cambiar_inicio()
+        self.assertFalse(app.var_inicio.get())
+        self.assertIn(
+            "could not change the Windows startup option",
+            app.registro.get("1.0", "end"),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

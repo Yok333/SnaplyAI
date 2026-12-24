@@ -5,10 +5,13 @@ Small window to pick photos from your computer and post them
 to the feed, as a carousel, or to a story.
 """
 
+import colorsys
+import copy
 import ctypes
 import hashlib
 import io
 import json
+import math
 import os
 import queue
 import random
@@ -22,10 +25,11 @@ import threading
 import traceback
 import zipfile
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 try:  # Arrastrar y soltar fotos desde el Explorador de Windows
@@ -35,7 +39,8 @@ except Exception:  # noqa: BLE001 - si falta el paquete, la app funciona igual
     TkinterDnD = None
 
 from PIL import (
-    ExifTags, Image, ImageCms, ImageDraw, ImageFont, ImageOps, ImageTk,
+    ExifTags, Image, ImageChops, ImageCms, ImageColor, ImageDraw,
+    ImageEnhance, ImageFilter, ImageFont, ImageOps, ImageTk,
     UnidentifiedImageError,
 )
 
@@ -53,6 +58,11 @@ try:  # Icono en la bandeja del sistema, junto al reloj
     import pystray
 except Exception:  # noqa: BLE001 - sin la libreria, la app funciona igual
     pystray = None
+
+try:  # Arranque con Windows, en el registro del usuario
+    import winreg
+except ImportError:  # prueba fuera de Windows
+    winreg = None
 
 from instagrapi import Client
 from instagrapi import exceptions as errores_ig
@@ -79,6 +89,18 @@ def carpeta_base():
 
 BASE_DIR = carpeta_base()
 DATA_DIR = BASE_DIR / "datos"
+BACKUPS_DIR = BASE_DIR / "copias"
+COPIA_MAX = 3                 # copias automaticas que se conservan
+COPIA_SEMANAL_DIAS = 7        # dias entre copias semanales
+COPIA_REVISION_MS = 6 * 60 * 60 * 1000  # mira la copia semanal cada 6 h
+# Archivos que no van en las copias automaticas: el modelo se descarga otra
+# vez, los registros no hacen falta y la clave no debe salir de datos.
+COPIA_EXCLUIR = (
+    "ia/local_ai", "ia/logs", "actividad.txt", "actividad.old.txt",
+    "clave.bin",
+)
+RUN_CLAVE = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NOMBRE = "SnaplyAI"
 # Ajustes e historial de los textos con IA, en la carpeta de datos de la app.
 os.environ.setdefault("SNAPPLYAI_DIR", str(DATA_DIR / "ia"))
 SESSION_FILE = DATA_DIR / "sesion.json"
@@ -89,6 +111,7 @@ POSTED_FILE = DATA_DIR / "publicadas.txt"
 POSTS_FILE = DATA_DIR / "posts.txt"
 HUELLAS_FILE = DATA_DIR / "huellas.txt"
 BORRADOR_FILE = DATA_DIR / "borrador.json"
+ESTILOS_FILE = DATA_DIR / "estilos.json"
 TEXTOS_FILE = DATA_DIR / "textos.json"
 ACTIVIDAD_FILE = DATA_DIR / "actividad.txt"
 ENTRADA_FILE = DATA_DIR / "entrada.txt"
@@ -257,6 +280,7 @@ LADO_MAX = 1.91     # 1.91:1, lo más ancho que acepta el feed
 
 ESPERAS_RED = (20, 60, 120)      # segundos de espera si falla la red
 ESPERAS_BLOQUEO = (300, 900)     # 5 y 15 minutos si Instagram pide esperar
+AUTO_ESPERA_FALLO = 5            # minutos antes de reintentar el auto post
 
 # Colores del tema: oscuro con luces de neón
 FONDO = "#07070f"
@@ -271,13 +295,12 @@ COLOR_FALLO = "#ff8a80"
 FONDO_FALLO = "#2a1420"
 AUMID = "SnaplyAI.Desktop"
 
-VERSION = "2.3"
+VERSION = "2.4"
 URL_WEB = "https://github.com/Yok333/SnaplyAI"
 URL_RELEASES = URL_WEB + "/releases"
 URL_ULTIMA_VERSION = "https://api.github.com/repos/Yok333/SnaplyAI/releases/latest"
 ICONO = "icono.ico"
 LOGO = "logo.png"
-LOGO_MARCA = "logo_marca.png"
 ACENTO_CLARO = "#ff67a8"
 CIAN = "#22d3ee"
 MORADO = "#8b5cf6"
@@ -289,6 +312,10 @@ FUENTE = "Segoe UI"
 VISTA_ANCHO = 366      # ancho de la caja de vista previa
 VISTA_ALTO = 378       # alto cuando no hay foto
 VISTA_ALTO_MAX = 430   # alto máximo con foto
+VISTA_ALTO_MIN = 160   # alto mínimo con foto, en ventanas bajas
+VISTA_CONTROLES_MIN = 190  # alto que se reserva para los controles
+VISTA_ORIGEN = 1080    # lado mayor de la foto que se procesa en la vista previa
+VISTA_PROCESO = 432    # lado mayor que se procesa para la caja de la vista previa
 
 
 def mezclar(color1, color2, t):
@@ -351,19 +378,909 @@ POSICIONES_VIEJAS = {
 }
 
 
-def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False):
+FILTROS = (
+    "None", "B&W", "Sepia", "Warm", "Cool", "Vivid", "Fade", "Drama", "Noir",
+)
+
+# Ajustes de luz y color de la vista previa. Todo en 0 deja la foto igual.
+AJUSTES_DEFECTO = {
+    "brillo": 0, "contraste": 0, "luces": 0, "sombras": 0, "negros": 0,
+    "saturacion": 0, "vibrance": 0, "temperatura": 0, "tinte": 0,
+    "matiz": 0, "nitidez": 0, "claridad": 0, "dehaze": 0, "ruido": 0,
+}
+# Efectos creativos de la vista previa. Todo en 0 deja la foto igual.
+EFECTOS_DEFECTO = {
+    "vineta": 0, "grano": 0, "resplandor": 0, "fuga_luz": 0,
+    "split_toning": 0, "tilt_shift": 0, "aberracion": 0, "orton": 0,
+    "duotono": 0, "polvo": 0, "color_pop": 0,
+    "prisma": 0, "vhs": 0,
+}
+# Colores que se eligen para Split tone, Duotone, Color pop y Light leak.
+TONO_SOMBRAS_DEFECTO = "#78a8ff"
+TONO_LUCES_DEFECTO = "#874e16"
+DUO_NEGRO_DEFECTO = "#182a54"
+DUO_CLARO_DEFECTO = "#f6e8c8"
+POP_COLOR_DEFECTO = "#d94f3a"
+FUGA_COLOR_DEFECTO = "#ffac5c"
+COLORES_EFECTO = {
+    "tono_sombras": TONO_SOMBRAS_DEFECTO,
+    "tono_luces": TONO_LUCES_DEFECTO,
+    "duo_negro": DUO_NEGRO_DEFECTO,
+    "duo_claro": DUO_CLARO_DEFECTO,
+    "pop_color": POP_COLOR_DEFECTO,
+    "fuga_color": FUGA_COLOR_DEFECTO,
+}
+TITULOS_COLOR_EFECTO = {
+    "tono_sombras": "Split tone: shadows",
+    "tono_luces": "Split tone: lights",
+    "duo_negro": "Duotone: dark colour",
+    "duo_claro": "Duotone: light colour",
+    "pop_color": "Color pop: keep colour",
+    "fuga_color": "Light leak: colour",
+}
+# Relación de la foto que se publica. "Original" deja la de siempre.
+RELACIONES = {
+    "Original": None, "1:1": 1.0, "4:5": 0.8, "5:4": 5.0 / 4.0,
+    "16:9": 16.0 / 9.0, "9:16": 9.0 / 16.0,
+}
+FONDOS_FOTO = ("Border colour", "Blurred photo", "Photo colour")
+COLORES_BORDE = {
+    "White": "#ffffff", "Cream": "#f5ecd9", "Black": "#111111",
+    "Gray": "#8a8f98",
+}
+# Pasos que guarda Deshacer para la edición, el marco y la firma.
+HISTORIAL_MAX = 120
+
+
+def _canales(imagen, rojo=0, verde=0, azul=0):
+    """Suma o resta luz a cada canal de color, sin pasarse de 0 ni de 255."""
+    salida = []
+    for canal, delta in zip(imagen.split()[:3], (rojo, verde, azul)):
+        salida.append(canal.point(lambda v, d=delta: max(0, min(255, v + d))))
+    return Image.merge("RGB", salida)
+
+
+def _numero_ajuste(valor, minimo, maximo, defecto=0):
+    """Convierte un valor de control a entero dentro del rango pedido."""
+    try:
+        return min(max(int(round(float(valor))), minimo), maximo)
+    except (TypeError, ValueError):
+        return defecto
+
+
+def _hex_color(valor, por_defecto="#ffffff"):
+    """Devuelve el color hex como tupla RGB; si no sirve, usa el de reserva."""
+    try:
+        return ImageColor.getrgb(str(valor))
+    except (ValueError, AttributeError, TypeError):
+        return ImageColor.getrgb(por_defecto)
+
+
+def _color_hex(valor, por_defecto):
+    """Devuelve un color «#rrggbb» en minúsculas, o el de reserva."""
+    texto = str(valor or "").strip().lower()
+    if re.fullmatch(r"#[0-9a-f]{6}", texto):
+        return texto
+    return por_defecto
+
+
+def _rgb_hex(valor, por_defecto):
+    """Color RGB de un texto «#rrggbb»; si no sirve, usa el de reserva."""
+    return ImageColor.getrgb(_color_hex(valor, por_defecto))
+
+
+def _tabla_curva(funcion):
+    """Tabla de 256 valores para los tres canales, con una curva suave."""
+    return [
+        max(0, min(255, int(round(funcion(v))))) for v in range(256)
+    ] * 3
+
+
+def aplicar_ajustes(imagen, ajustes=None):
+    """Aplica los ajustes de luz y color de la vista previa.
+
+    Cada valor va de -100 a 100, y 0 deja la foto igual.
+    """
+    if not isinstance(ajustes, dict):
+        return imagen
+    valores = {
+        clave: _numero_ajuste(ajustes.get(clave, 0), -100, 100)
+        for clave in AJUSTES_DEFECTO
+    }
+    if not any(valores.values()):
+        return imagen
+    brillo = valores["brillo"]
+    if brillo:
+        imagen = ImageEnhance.Brightness(imagen).enhance(2 ** (brillo / 100.0))
+    contraste = valores["contraste"]
+    if contraste:
+        imagen = ImageEnhance.Contrast(imagen).enhance(1 + contraste / 220.0)
+    luces = valores["luces"]
+    if luces:
+        if luces < 0:
+            k = -luces / 100.0
+            tabla = _tabla_curva(lambda v: v - k * 95 * (v / 255.0) ** 2.2)
+        else:
+            k = luces / 100.0
+            tabla = _tabla_curva(lambda v: v + k * 70 * (v / 255.0) ** 2.2)
+        imagen = imagen.point(tabla)
+    sombras = valores["sombras"]
+    if sombras:
+        if sombras > 0:
+            k = sombras / 100.0
+            tabla = _tabla_curva(
+                lambda v: v + k * 110 * (1 - v / 255.0) ** 2
+            )
+        else:
+            k = -sombras / 100.0
+            tabla = _tabla_curva(
+                lambda v: v * (1 - k * 0.4 * (1 - v / 255.0))
+            )
+        imagen = imagen.point(tabla)
+    negros = valores["negros"]
+    if negros:
+        if negros > 0:
+            k = negros / 100.0
+            tabla = _tabla_curva(
+                lambda v: v + k * 62 * (1 - v / 255.0) ** 3.2
+            )
+        else:
+            k = -negros / 100.0
+            tabla = _tabla_curva(
+                lambda v: v - k * 90 * (1 - v / 255.0) ** 3.2
+            )
+        imagen = imagen.point(tabla)
+    saturacion = valores["saturacion"]
+    if saturacion:
+        imagen = ImageEnhance.Color(imagen).enhance(1 + saturacion / 100.0)
+    vibrance = valores["vibrance"]
+    if vibrance:
+        fuera, saturacion_hsv, valor_hsv = imagen.convert("HSV").split()
+        if vibrance > 0:
+            k = vibrance / 100.0
+            saturacion_hsv = saturacion_hsv.point(
+                lambda x, k=k: min(
+                    255, int(round(x + k * 1.5 * x * (1 - x / 255.0)))
+                )
+            )
+        else:
+            k = 1 + vibrance / 100.0 * 0.55
+            saturacion_hsv = saturacion_hsv.point(
+                lambda x, k=k: int(round(x * k))
+            )
+        imagen = Image.merge(
+            "HSV", (fuera, saturacion_hsv, valor_hsv)
+        ).convert("RGB")
+    temperatura = valores["temperatura"]
+    if temperatura:
+        delta = int(round(temperatura * 0.35))
+        imagen = _canales(imagen, delta, 0, -delta)
+    tinte = valores["tinte"]
+    if tinte:
+        delta = int(round(tinte * 0.3))
+        imagen = _canales(imagen, delta, -int(round(delta * 0.8)), delta)
+    matiz = valores["matiz"]
+    if matiz:
+        # El tono de Pillow da la vuelta completa en 256 pasos.
+        tono_hsv, saturacion_hsv, valor_hsv = imagen.convert("HSV").split()
+        giro_hsv = int(round(matiz * 1.28))
+        tono_hsv = tono_hsv.point(lambda x, g=giro_hsv: (x + g) % 256)
+        imagen = Image.merge(
+            "HSV", (tono_hsv, saturacion_hsv, valor_hsv)
+        ).convert("RGB")
+    nitidez = valores["nitidez"]
+    if nitidez:
+        imagen = ImageEnhance.Sharpness(imagen).enhance(1 + nitidez / 100.0)
+    claridad = valores["claridad"]
+    if claridad:
+        if claridad > 0:
+            radio = max(2.0, imagen.width / 110.0)
+            imagen = imagen.filter(
+                ImageFilter.UnsharpMask(
+                    radius=radio, percent=int(claridad * 1.7), threshold=3
+                )
+            )
+        else:
+            k = -claridad / 100.0
+            suave = imagen.filter(
+                ImageFilter.GaussianBlur(max(1.0, imagen.width / 260.0))
+            )
+            imagen = Image.blend(imagen, suave, k * 0.55)
+    dehaze = valores["dehaze"]
+    if dehaze:
+        if dehaze > 0:
+            k = dehaze / 100.0
+            lado = max(1, min(imagen.size))
+            imagen = imagen.filter(
+                ImageFilter.UnsharpMask(
+                    radius=max(6.0, lado / 22.0),
+                    percent=int(round(40 + k * 130)),
+                    threshold=1,
+                )
+            )
+        else:
+            # Hacia la izquierda se añade un velo gris, como neblina.
+            k = -dehaze / 100.0
+            velo = Image.new("RGB", imagen.size, (206, 212, 220))
+            imagen = Image.blend(imagen, velo, 0.45 * k)
+            imagen = ImageEnhance.Contrast(imagen).enhance(1 - 0.18 * k)
+    ruido = valores["ruido"]
+    if ruido > 0:
+        k = ruido / 100.0
+        suave = imagen.filter(ImageFilter.MedianFilter(3))
+        suave = suave.filter(ImageFilter.GaussianBlur(0.5 + 1.3 * k))
+        detalle = ImageChops.difference(imagen, suave).convert("L")
+        # En zonas planas manda la copia suave; en los bordes, la foto.
+        mascara = detalle.point(
+            lambda v, k=k: int(round(k * 255 * max(0.0, 1.0 - v / 55.0)))
+        )
+        imagen = Image.composite(suave, imagen, mascara)
+    return imagen
+
+
+def _auto_luz(imagen):
+    """Brillo y contraste para los deslizadores, mirando el histograma.
+
+    Estira las sombras y las luces hasta casi todo el rango y acerca la
+    luz media al centro. Devuelve (brillo, contraste) de -100 a 100.
+    """
+    gris = ImageOps.grayscale(imagen)
+    gris.thumbnail((256, 256), Image.Resampling.BILINEAR)
+    hist = gris.histogram()
+    total = float(sum(hist)) or 1.0
+
+    def percentil(parte):
+        acumulado = 0
+        for valor, veces in enumerate(hist):
+            acumulado += veces
+            if acumulado >= total * parte:
+                return valor
+        return 255
+
+    bajo = percentil(0.02)
+    alto = percentil(0.98)
+    if alto - bajo < 12:
+        bajo, alto = 0, 255
+    ganancia = 236.0 / max(1, alto - bajo)
+    contraste = _numero_ajuste((ganancia - 1.0) * 220.0, -100, 100)
+    factor_contraste = 1 + contraste / 220.0
+
+    def media_con(brillo):
+        """Luz media de la foto con ese brillo y el contraste elegido."""
+        factor_brillo = 2 ** (brillo / 100.0)
+        suma = 0.0
+        for valor, veces in enumerate(hist):
+            if not veces:
+                continue
+            v = min(255.0, valor * factor_brillo)
+            v = (v - 128.0) * factor_contraste + 128.0
+            suma += min(255.0, max(0.0, v)) * veces
+        return suma / total
+
+    # El brillo que más acerca la luz media al centro (126 de 255).
+    minimo, maximo = -100.0, 100.0
+    for _ in range(18):
+        medio = (minimo + maximo) / 2.0
+        if media_con(medio) < 126.0:
+            minimo = medio
+        else:
+            maximo = medio
+    brillo = _numero_ajuste((minimo + maximo) / 2.0, -100, 100)
+    return brillo, contraste
+
+
+@lru_cache(maxsize=4)
+def _mascara_vineta(lado=96):
+    """Máscara de la viñeta: negra en el centro y blanca en las esquinas."""
+    centro = (lado - 1) / 2.0
+    radio = (centro * centro + centro * centro) ** 0.5
+    datos = bytearray()
+    for y in range(lado):
+        for x in range(lado):
+            distancia = ((x - centro) ** 2 + (y - centro) ** 2) ** 0.5 / radio
+            parte = min(1.0, max(0.0, (distancia - 0.35) / 0.65))
+            datos.append(int(round(255 * parte ** 1.8)))
+    return Image.frombytes("L", (lado, lado), bytes(datos))
+
+
+@lru_cache(maxsize=4)
+def _mascara_fuga(lado=64):
+    """Máscara de la fuga de luz: clara en la esquina de arriba a la derecha."""
+    datos = bytearray()
+    for y in range(lado):
+        for x in range(lado):
+            dx = (lado - 1 - x) / float(lado - 1)
+            dy = y / float(lado - 1)
+            distancia = (dx * dx + dy * dy) ** 0.5 / 1.41421356
+            parte = max(0.0, 1.0 - distancia)
+            datos.append(int(round(255 * parte ** 1.6)))
+    return Image.frombytes("L", (lado, lado), bytes(datos))
+
+
+@lru_cache(maxsize=4)
+def _banda_prisma(lado=160, angulo=34):
+    """Color del prisma: espectro diagonal que cubre toda la imagen."""
+    rad = math.radians(angulo)
+    cos_a, sin_a = math.cos(rad), math.sin(rad)
+    maximo = (lado - 1) * (cos_a + sin_a)
+    # Rampa diagonal directa: de 0 a 255 en todo el cuadro, sin bordes.
+    datos = bytearray()
+    for y in range(lado):
+        for x in range(lado):
+            avance = (x * cos_a + y * sin_a) / maximo
+            datos.append(int(round(255 * min(1.0, max(0.0, avance)))))
+    diagonal = Image.frombytes("L", (lado, lado), bytes(datos))
+    # La máscara es blanca en todo el cuadro: el prisma cubre la foto.
+    mascara = Image.new("L", (lado, lado), 255)
+    canales = [
+        diagonal.point(
+            lambda v, fase=fase: int(
+                round(127.5 + 127.5 * math.sin(
+                    v / 255.0 * 6 * math.pi + fase
+                ))
+            )
+        )
+        for fase in (0.0, 2.0944, 4.1888)
+    ]
+    return mascara, Image.merge("RGB", canales)
+
+
+def aplicar_efectos(imagen, efectos=None,
+                    tono_sombras=TONO_SOMBRAS_DEFECTO,
+                    tono_luces=TONO_LUCES_DEFECTO,
+                    duo_negro=DUO_NEGRO_DEFECTO,
+                    duo_claro=DUO_CLARO_DEFECTO,
+                    pop_color=POP_COLOR_DEFECTO,
+                    fuga_color=FUGA_COLOR_DEFECTO):
+    """Aplica los efectos creativos de la vista previa.
+
+    Cada valor va de 0 a 100, y 0 deja la foto igual. Los colores de
+    Split tone, Duotone, Color pop y Light leak se eligen aparte.
+    """
+    if not isinstance(efectos, dict):
+        return imagen
+    valores = {
+        clave: _numero_ajuste(efectos.get(clave, 0), 0, 100)
+        for clave in EFECTOS_DEFECTO
+    }
+    if not any(valores.values()):
+        return imagen
+    ancho, alto = imagen.size
+    lado = max(1, min(ancho, alto))
+    resplandor = valores["resplandor"]
+    if resplandor:
+        radio = max(1.5, ancho / 90.0 + resplandor / 100.0 * ancho / 35.0)
+        suave = imagen.filter(ImageFilter.GaussianBlur(radio))
+        suave = ImageEnhance.Brightness(suave).enhance(1 + resplandor / 150.0)
+        brillo = ImageChops.screen(imagen, suave)
+        imagen = Image.blend(imagen, brillo, resplandor / 100.0 * 0.7)
+    orton = valores["orton"]
+    if orton:
+        k = orton / 100.0
+        suave = imagen.filter(ImageFilter.GaussianBlur(max(2.0, lado / 45.0)))
+        suave = ImageEnhance.Brightness(suave).enhance(1 + 0.22 * k)
+        mezcla = ImageChops.screen(imagen, suave)
+        imagen = Image.blend(imagen, mezcla, 0.75 * k)
+    duotono = valores["duotono"]
+    if duotono:
+        k = duotono / 100.0
+        gris = ImageOps.grayscale(imagen)
+        duo = ImageOps.colorize(
+            gris,
+            black=_rgb_hex(duo_negro, DUO_NEGRO_DEFECTO),
+            white=_rgb_hex(duo_claro, DUO_CLARO_DEFECTO),
+        )
+        imagen = Image.blend(imagen, duo, k)
+    split = valores["split_toning"]
+    if split:
+        k = split / 100.0
+        gris = imagen.convert("L")
+        sombras = gris.point(
+            lambda v, k=k: int(round(((1 - v / 255.0) ** 2.4) * 255 * k))
+        )
+        frio = ImageChops.multiply(
+            imagen,
+            Image.new(
+                "RGB", imagen.size,
+                _rgb_hex(tono_sombras, TONO_SOMBRAS_DEFECTO),
+            ),
+        )
+        imagen = Image.composite(frio, imagen, sombras)
+        calidas = gris.point(
+            lambda v, k=k: int(round(((v / 255.0) ** 2.4) * 255 * k))
+        )
+        calido = ImageChops.screen(
+            imagen,
+            Image.new(
+                "RGB", imagen.size,
+                _rgb_hex(tono_luces, TONO_LUCES_DEFECTO),
+            ),
+        )
+        imagen = Image.composite(calido, imagen, calidas)
+    pop = valores["color_pop"]
+    if pop:
+        k = pop / 100.0
+        rojo_c, verde_c, azul_c = _rgb_hex(pop_color, POP_COLOR_DEFECTO)
+        tono_obj = colorsys.rgb_to_hsv(
+            rojo_c / 255.0, verde_c / 255.0, azul_c / 255.0
+        )[0] * 255.0
+
+        def _cerca(x):
+            distancia = abs(x - tono_obj)
+            distancia = min(distancia, 256.0 - distancia)
+            return int(round(
+                255 * min(1.0, max(0.0, (34.0 - distancia) / 14.0))
+            ))
+
+        tono_hsv, saturacion_hsv, _valor = imagen.convert("HSV").split()
+        # Los grises y los tonos lejanos al elegido se quedan sin color.
+        mascara = ImageChops.multiply(
+            tono_hsv.point(_cerca),
+            saturacion_hsv.point(
+                lambda x: int(round(
+                    255 * min(1.0, max(0.0, (x - 28) / 40.0))
+                ))
+            ),
+        )
+        gris = ImageOps.grayscale(imagen).convert("RGB")
+        con_pop = Image.composite(imagen, gris, mascara)
+        imagen = Image.blend(imagen, con_pop, k)
+    fuga = valores["fuga_luz"]
+    if fuga:
+        k = fuga / 100.0
+        mascara = _mascara_fuga().resize(imagen.size, Image.Resampling.BICUBIC)
+        mascara = mascara.point(lambda a, k=k: int(round(a * k * 0.9)))
+        luz = Image.new(
+            "RGB", imagen.size, _rgb_hex(fuga_color, FUGA_COLOR_DEFECTO)
+        )
+        con_fuga = ImageChops.screen(imagen, luz)
+        imagen = Image.composite(con_fuga, imagen, mascara)
+    aberracion = valores["aberracion"]
+    if aberracion:
+        k = aberracion / 100.0
+        desplazamiento = int(round(ancho * 0.012 * k))
+        if desplazamiento:
+            rojo, verde, azul = imagen.split()
+            rojo = rojo.resize(
+                (ancho + 2 * desplazamiento, alto + 2 * desplazamiento),
+                Image.Resampling.BICUBIC,
+            ).crop(
+                (desplazamiento, desplazamiento,
+                 desplazamiento + ancho, desplazamiento + alto)
+            )
+            azul = azul.resize(
+                (max(1, ancho - 2 * desplazamiento),
+                 max(1, alto - 2 * desplazamiento)),
+                Image.Resampling.BICUBIC,
+            ).resize((ancho, alto), Image.Resampling.BICUBIC)
+            imagen = Image.merge("RGB", (rojo, verde, azul))
+    tilt = valores["tilt_shift"]
+    if tilt:
+        k = tilt / 100.0
+        radio = (1.0 + tilt / 10.0) * max(1.0, lado / 700.0)
+        fondo = imagen.filter(ImageFilter.GaussianBlur(radio))
+        mascara = Image.new("L", imagen.size, 255)
+        dibujo = ImageDraw.Draw(mascara)
+        dibujo.rectangle((0, alto * 0.36, ancho, alto * 0.64), fill=0)
+        mascara = mascara.filter(
+            ImageFilter.GaussianBlur(max(3.0, alto * 0.07))
+        )
+        mascara = mascara.point(lambda a, k=k: int(round(a * k)))
+        imagen = Image.composite(fondo, imagen, mascara)
+    prisma = valores["prisma"]
+    if prisma:
+        k = prisma / 100.0
+        banda, color = _banda_prisma()
+        banda = banda.resize(imagen.size, Image.Resampling.BICUBIC)
+        color = color.resize(imagen.size, Image.Resampling.BICUBIC)
+        con_prisma = Image.composite(
+            ImageChops.screen(imagen, color), imagen, banda
+        )
+        imagen = Image.blend(imagen, con_prisma, k)
+    vineta = valores["vineta"]
+    if vineta:
+        mascara = _mascara_vineta().resize(
+            imagen.size, Image.Resampling.BICUBIC
+        )
+        fuerza = vineta / 100.0
+        mascara = mascara.point(lambda a, k=fuerza: int(round(a * k)))
+        negro = Image.new("RGB", imagen.size, (0, 0, 0))
+        imagen = Image.composite(negro, imagen, mascara)
+    grano = valores["grano"]
+    if grano:
+        sigma = 4 + grano * 0.14
+        ruido = Image.effect_noise(imagen.size, sigma).convert("RGB")
+        imagen = ImageChops.add(imagen, ruido, scale=1.0, offset=-128)
+    vhs = valores["vhs"]
+    if vhs:
+        k = vhs / 100.0
+        desplazamiento = max(1, int(round(ancho * 0.006 * k)))
+        rojo, verde, azul = imagen.split()
+        rojo = ImageChops.offset(rojo, desplazamiento, 0)
+        azul = ImageChops.offset(azul, -desplazamiento, 0)
+        imagen = Image.merge("RGB", (rojo, verde, azul))
+        patron = bytes(
+            int(round(255 - (78 * k if fila % 3 == 0 else 0)))
+            for fila in range(alto)
+        )
+        lineas = Image.frombytes("L", (1, alto), patron).resize(
+            imagen.size, Image.Resampling.NEAREST
+        )
+        imagen = ImageChops.multiply(
+            imagen, Image.merge("RGB", (lineas, lineas, lineas))
+        )
+        ruido = Image.effect_noise(imagen.size, 6 + 16 * k).convert("RGB")
+        ruido = ruido.point(
+            lambda v, k=k: int(round(128 + (v - 128) * k))
+        )
+        imagen = ImageChops.add(imagen, ruido, scale=1.0, offset=-128)
+        imagen = ImageEnhance.Color(imagen).enhance(1 - 0.18 * k)
+    polvo = valores["polvo"]
+    if polvo:
+        k = polvo / 100.0
+        azar = random.Random(1977)
+        capa = Image.new("RGBA", imagen.size, (0, 0, 0, 0))
+        dibujo = ImageDraw.Draw(capa)
+        cantidad = int(14 + 70 * k)
+        for _ in range(cantidad):
+            x = azar.uniform(0, ancho)
+            y = azar.uniform(0, alto)
+            r = azar.uniform(0.6, 2.2) * max(1.0, lado / 600.0)
+            if azar.random() < 0.6:
+                color = (255, 255, 255, azar.randint(40, 130))
+            else:
+                color = (20, 16, 12, azar.randint(40, 110))
+            dibujo.ellipse((x - r, y - r, x + r, y + r), fill=color)
+        for _ in range(max(1, int(2 + 5 * k))):
+            x = azar.uniform(0, ancho * 0.9)
+            y = azar.uniform(0, alto)
+            largo = azar.uniform(ancho * 0.02, ancho * 0.09)
+            curva = azar.uniform(-0.02, 0.02) * alto
+            dibujo.line(
+                (x, y, x + largo, y + curva),
+                fill=(255, 255, 255, azar.randint(40, 100)),
+                width=1,
+            )
+        base = imagen.convert("RGBA")
+        base.alpha_composite(capa)
+        imagen = base.convert("RGB")
+    return imagen
+
+
+def _encuadrar(imagen, zoom=1.0, centro_x=0.5, centro_y=0.5):
+    """Recorta un pedazo interior según el zoom y el centro, y lo agranda."""
+    try:
+        zoom = min(max(float(zoom or 1.0), 1.0), 3.0)
+    except (TypeError, ValueError):
+        zoom = 1.0
+    if zoom <= 1.0001:
+        return imagen
+    try:
+        centro_x = min(max(float(centro_x), 0.0), 1.0)
+        centro_y = min(max(float(centro_y), 0.0), 1.0)
+    except (TypeError, ValueError):
+        centro_x = centro_y = 0.5
+    ancho, alto = imagen.size
+    nuevo_ancho = max(1, int(round(ancho / zoom)))
+    nuevo_alto = max(1, int(round(alto / zoom)))
+    izq = int(round(centro_x * ancho - nuevo_ancho / 2))
+    arriba = int(round(centro_y * alto - nuevo_alto / 2))
+    izq = min(max(izq, 0), ancho - nuevo_ancho)
+    arriba = min(max(arriba, 0), alto - nuevo_alto)
+    recorte = imagen.crop((izq, arriba, izq + nuevo_ancho, arriba + nuevo_alto))
+    if recorte.size == (ancho, alto):
+        return recorte
+    return recorte.resize((ancho, alto), Image.Resampling.LANCZOS)
+
+
+def abrir_para_vista(ruta, maximo=VISTA_ORIGEN):
+    """Abre la foto y la achica para la vista previa, sin cambiar su forma."""
+    with Image.open(ruta) as original:
+        try:
+            original.draft("RGB", (maximo, maximo))
+        except AttributeError:
+            pass
+        imagen = ImageOps.exif_transpose(original)
+        imagen.thumbnail((maximo, maximo), Image.Resampling.LANCZOS)
+        return imagen
+
+
+def normalizar_edicion(datos):
+    """Devuelve la edición completa de una foto, con valores seguros."""
+    datos = datos if isinstance(datos, dict) else {}
+    filtro = str(datos.get("filtro") or "None")
+    if filtro not in FILTROS:
+        filtro = "None"
+    try:
+        giro = int(round(float(datos.get("giro", 0)))) % 360
+    except (TypeError, ValueError):
+        giro = 0
+    try:
+        zoom = round(min(max(float(datos.get("zoom", 1.0)), 1.0), 3.0), 2)
+    except (TypeError, ValueError):
+        zoom = 1.0
+    try:
+        centro_x = float(datos.get("centro_x", 0.5))
+    except (TypeError, ValueError):
+        centro_x = 0.5
+    try:
+        centro_y = float(datos.get("centro_y", 0.5))
+    except (TypeError, ValueError):
+        centro_y = 0.5
+    # Con zoom, el centro del recorte no puede salirse de la foto.
+    limite = 0.5 / zoom
+    centro_x = round(min(max(centro_x, limite), 1.0 - limite), 4)
+    centro_y = round(min(max(centro_y, limite), 1.0 - limite), 4)
+    datos_ajustes = datos.get("ajustes")
+    if not isinstance(datos_ajustes, dict):
+        datos_ajustes = {}
+    datos_efectos = datos.get("efectos")
+    if not isinstance(datos_efectos, dict):
+        datos_efectos = {}
+    relacion = str(datos.get("relacion") or "Original")
+    if relacion not in RELACIONES:
+        relacion = "Original"
+    return {
+        "giro": giro,
+        "voltear": bool(datos.get("voltear", False)),
+        "enderezar": _numero_ajuste(datos.get("enderezar", 0), -15, 15),
+        "perspectiva": _numero_ajuste(datos.get("perspectiva", 0), -100, 100),
+        "relacion": relacion,
+        "filtro": filtro,
+        "zoom": zoom,
+        "centro_x": centro_x,
+        "centro_y": centro_y,
+        "ajustes": {
+            clave: _numero_ajuste(datos_ajustes.get(clave, 0), -100, 100)
+            for clave in AJUSTES_DEFECTO
+        },
+        "efectos": {
+            clave: _numero_ajuste(datos_efectos.get(clave, 0), 0, 100)
+            for clave in EFECTOS_DEFECTO
+        },
+        "tono_sombras": _color_hex(
+            datos.get("tono_sombras"), TONO_SOMBRAS_DEFECTO
+        ),
+        "tono_luces": _color_hex(datos.get("tono_luces"), TONO_LUCES_DEFECTO),
+        "duo_negro": _color_hex(datos.get("duo_negro"), DUO_NEGRO_DEFECTO),
+        "duo_claro": _color_hex(datos.get("duo_claro"), DUO_CLARO_DEFECTO),
+        "pop_color": _color_hex(datos.get("pop_color"), POP_COLOR_DEFECTO),
+        "fuga_color": _color_hex(datos.get("fuga_color"), FUGA_COLOR_DEFECTO),
+        "bokeh": _numero_ajuste(datos.get("bokeh", 0), 0, 100),
+        "suavizar_piel": _numero_ajuste(datos.get("suavizar_piel", 0), 0, 100),
+    }
+
+
+def normalizar_marco(datos):
+    """Marco, color de borde, fondo y firma de un estilo, con valores seguros."""
+    datos = datos if isinstance(datos, dict) else {}
+    color = str(datos.get("borde_color") or "#ffffff").strip().lower()
+    try:
+        ImageColor.getrgb(color)
+    except (ValueError, AttributeError, TypeError):
+        color = "#ffffff"
+    fondo = str(datos.get("fondo") or FONDOS_FOTO[0])
+    if fondo not in FONDOS_FOTO:
+        fondo = FONDOS_FOTO[0]
+    posicion = str(datos.get("posicion") or "Bottom right")
+    posicion = POSICIONES_VIEJAS.get(posicion, posicion)
+    if posicion not in POSICIONES:
+        posicion = "Bottom right"
+    tamano = str(datos.get("firma_tamano") or "Normal")
+    if tamano not in TAMANOS_FIRMA:
+        tamano = "Normal"
+    letra = str(datos.get("firma_letra") or "Segoe UI")
+    if letra not in FUENTES_DISPONIBLES:
+        letra = "Segoe UI"
+    try:
+        opacidad = float(datos.get("firma_opacidad", 0.85))
+    except (TypeError, ValueError):
+        opacidad = 0.85
+    opacidad = round(min(max(opacidad, 0.2), 1.0), 2)
+    return {
+        "borde_blanco": bool(datos.get("borde_blanco", True)),
+        "borde_color": color,
+        "borde_grosor": _numero_ajuste(datos.get("borde_grosor", 0), 0, 100),
+        "polaroid": bool(datos.get("polaroid", False)),
+        "fondo": fondo,
+        "firma_activa": bool(datos.get("firma_activa", False)),
+        "firma": str(datos.get("firma") or "").strip(),
+        "posicion": posicion,
+        "firma_tamano": tamano,
+        "firma_letra": letra,
+        "firma_opacidad": opacidad,
+        "firma_logo_activo": bool(datos.get("firma_logo_activo", False)),
+        "firma_logo": str(datos.get("firma_logo") or ""),
+    }
+
+
+def normalizar_estilo(estilo):
+    """Un estilo guardado: la edición de la foto, su marco y su firma.
+
+    Los estilos de versiones anteriores son solo la edición, sin las
+    claves «edicion» y «marco». Se aceptan igual: solo cambian la edición
+    y dejan el marco y la firma como están.
+    """
+    estilo = estilo if isinstance(estilo, dict) else {}
+    if "edicion" in estilo or "marco" in estilo:
+        marco = estilo.get("marco")
+        return {
+            "edicion": normalizar_edicion(estilo.get("edicion")),
+            "marco": (
+                normalizar_marco(marco) if isinstance(marco, dict) else None
+            ),
+        }
+    return {"edicion": normalizar_edicion(estilo), "marco": None}
+
+
+def _enderezar(imagen, grados=0):
+    """Rota la foto unos grados y recorta al tamaño original, sin esquinas negras."""
+    grados = _numero_ajuste(grados, -15, 15)
+    if not grados:
+        return imagen
+    ancho, alto = imagen.size
+    rotada = imagen.rotate(
+        -grados, resample=Image.Resampling.BICUBIC, expand=True
+    )
+    rad = abs(grados) * 0.017453292519943295
+    coseno, seno = math.cos(rad), math.sin(rad)
+    escala = 1.04 * max(
+        coseno + (alto / ancho) * seno, coseno + (ancho / alto) * seno
+    )
+    if escala > 1.0001:
+        rotada = rotada.resize(
+            (
+                max(ancho, int(round(rotada.width * escala))),
+                max(alto, int(round(rotada.height * escala))),
+            ),
+            Image.Resampling.BICUBIC,
+        )
+    izq = max(0, (rotada.width - ancho) // 2)
+    arriba = max(0, (rotada.height - alto) // 2)
+    return rotada.crop((izq, arriba, izq + ancho, arriba + alto))
+
+
+def _perspectiva(imagen, valor=0):
+    """Corrige la perspectiva: ensancha la parte de arriba o la de abajo.
+
+    Un valor positivo junta las líneas hacia arriba (como un edificio
+    tomado desde abajo); uno negativo hace lo contrario.
+    """
+    valor = _numero_ajuste(valor, -100, 100)
+    if not valor:
+        return imagen
+    ancho, alto = imagen.size
+    if ancho < 2 or alto < 2:
+        return imagen
+    d = abs(valor) / 100.0 * 0.16 * ancho
+    if valor > 0:
+        quad = (d, 0, 0, alto, ancho, alto, ancho - d, 0)
+    else:
+        quad = (0, 0, d, alto, ancho - d, alto, ancho, 0)
+    return imagen.transform(
+        (ancho, alto), Image.Transform.QUAD, quad,
+        resample=Image.Resampling.BICUBIC,
+    )
+
+
+def _mascara_piel(imagen):
+    """Devuelve una máscara L con los pixeles de tono de piel."""
+    y, cb, cr = imagen.convert("YCbCr").split()
+    rango_cb = cb.point(lambda v: 255 if 77 <= v <= 127 else 0)
+    rango_cr = cr.point(lambda v: 255 if 133 <= v <= 173 else 0)
+    rango_y = y.point(lambda v: 255 if 50 <= v <= 240 else 0)
+    return ImageChops.multiply(
+        ImageChops.multiply(rango_cb, rango_cr), rango_y
+    )
+
+
+def _suavizar_piel(imagen, fuerza=0):
+    """Suaviza los tonos de piel y respeta los bordes (retoque local)."""
+    fuerza = _numero_ajuste(fuerza, 0, 100)
+    if fuerza <= 0:
+        return imagen
+    suave = imagen.filter(ImageFilter.GaussianBlur(1.0 + fuerza / 18.0))
+    mascara = _mascara_piel(imagen)
+    if fuerza < 100:
+        mascara = mascara.point(lambda v, f=fuerza: int(v * f / 100.0))
+    detalle = ImageChops.difference(imagen, suave).convert("L")
+    detalle = detalle.point(lambda v: max(0, 255 - v * 3))
+    mascara = ImageChops.multiply(mascara, detalle)
+    return Image.composite(suave, imagen, mascara)
+
+
+def _bokeh(imagen, fuerza=0):
+    """Desenfoca el fondo alrededor del centro y deja nítido el centro.
+
+    Es un retoque local, sin internet: hace un desenfoque suave fuera de un
+    óvalo en el centro de la foto, como el bokeh de un lente de retrato.
+    Queda mejor cuando el sujeto está en el centro.
+    """
+    fuerza = _numero_ajuste(fuerza, 0, 100)
+    if fuerza <= 0:
+        return imagen
+    ancho, alto = imagen.size
+    lado = min(ancho, alto)
+    radio = (1.0 + fuerza / 10.0) * max(1.0, lado / 700.0)
+    fondo = imagen.filter(ImageFilter.GaussianBlur(radio))
+    mascara = Image.new("L", (ancho, alto), 255)
+    dibujo = ImageDraw.Draw(mascara)
+    dibujo.ellipse(
+        (ancho * 0.20, alto * 0.12, ancho * 0.80, alto * 0.88), fill=0
+    )
+    mascara = mascara.filter(
+        ImageFilter.GaussianBlur(max(4.0, lado * 0.09))
+    )
+    return Image.composite(fondo, imagen, mascara)
+
+
+def aplicar_filtro(imagen, filtro="None"):
+    """Devuelve la foto con el filtro creativo elegido.
+
+    "None" o un nombre desconocido dejan la foto como está. El filtro se
+    aplica antes del borde blanco y de la firma, para que los dos queden
+    como siempre.
+    """
+    if filtro == "B&W":
+        gris = ImageOps.grayscale(imagen).convert("RGB")
+        return ImageEnhance.Contrast(gris).enhance(1.08)
+    if filtro == "Noir":
+        gris = ImageOps.grayscale(imagen).convert("RGB")
+        gris = ImageEnhance.Brightness(gris).enhance(0.95)
+        return ImageEnhance.Contrast(gris).enhance(1.5)
+    if filtro == "Sepia":
+        gris = ImageOps.grayscale(imagen)
+        sepia = ImageOps.colorize(
+            gris, black=(42, 28, 16), white=(255, 240, 214)
+        ).convert("RGB")
+        return ImageEnhance.Contrast(sepia).enhance(1.05)
+    if filtro == "Warm":
+        calida = _canales(imagen, 14, 5, -14)
+        return ImageEnhance.Color(calida).enhance(1.12)
+    if filtro == "Cool":
+        fria = _canales(imagen, -10, 2, 16)
+        return ImageEnhance.Color(fria).enhance(1.05)
+    if filtro == "Vivid":
+        viva = ImageEnhance.Color(imagen).enhance(1.5)
+        viva = ImageEnhance.Contrast(viva).enhance(1.12)
+        return ImageEnhance.Sharpness(viva).enhance(1.15)
+    if filtro == "Fade":
+        suave = ImageEnhance.Color(imagen).enhance(0.78)
+        suave = ImageEnhance.Contrast(suave).enhance(0.82)
+        return _canales(suave, 20, 18, 22)
+    if filtro == "Drama":
+        fuerte = ImageEnhance.Contrast(imagen).enhance(1.35)
+        fuerte = ImageEnhance.Color(fuerte).enhance(0.9)
+        return ImageEnhance.Sharpness(fuerte).enhance(1.25)
+    return imagen
+
+
+def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False,
+                   filtro="None", zoom=1.0, centro_x=0.5, centro_y=0.5,
+                   ajustes=None, efectos=None, borde_color="#ffffff",
+                   borde_grosor=0, polaroid=False, fondo="Border colour",
+                   enderezar=0, bokeh=0, suavizar_piel=0,
+                   perspectiva=0, relacion="Original",
+                   tono_sombras=TONO_SOMBRAS_DEFECTO,
+                   tono_luces=TONO_LUCES_DEFECTO,
+                   duo_negro=DUO_NEGRO_DEFECTO,
+                   duo_claro=DUO_CLARO_DEFECTO,
+                   pop_color=POP_COLOR_DEFECTO,
+                   fuga_color=FUGA_COLOR_DEFECTO):
     """Ajusta la foto a la medida que acepta el feed.
 
-    Con borde blanco, la foto queda cuadrada y se completa con blanco.
-    Sin borde, recorta el centro a la relación del feed. Máximo 1440 px.
-    El giro y el espejo se aplican antes de cuadrar la foto.
+    Con borde, la foto queda en un marco del color elegido: cuadrado, o tipo
+    Polaroid (con más espacio abajo). Sin borde, recorta el centro a la
+    relación del feed. El giro, el espejo, el filtro, los ajustes y los
+    efectos van a la foto antes del marco. Después se aplica el encuadre
+    (zoom y centro). Máximo 1440 px.
     """
     imagen = ImageOps.exif_transpose(imagen)
     if imagen.mode in ("RGBA", "LA", "P"):
         imagen = imagen.convert("RGBA")
-        fondo = Image.new("RGB", imagen.size, (255, 255, 255))
-        fondo.paste(imagen, mask=imagen.split()[-1])
-        imagen = fondo
+        fondo_blanco = Image.new("RGB", imagen.size, (255, 255, 255))
+        fondo_blanco.paste(imagen, mask=imagen.split()[-1])
+        imagen = fondo_blanco
     else:
         imagen = imagen.convert("RGB")
 
@@ -377,29 +1294,76 @@ def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False):
         imagen = imagen.transpose(girar.ROTATE_90)
     if voltear:
         imagen = ImageOps.mirror(imagen)
+    imagen = _enderezar(imagen, enderezar)
+    imagen = _perspectiva(imagen, perspectiva)
+    imagen = aplicar_filtro(imagen, filtro)
+    imagen = aplicar_ajustes(imagen, ajustes)
+    imagen = aplicar_efectos(
+        imagen, efectos, tono_sombras=tono_sombras, tono_luces=tono_luces,
+        duo_negro=duo_negro, duo_claro=duo_claro,
+        pop_color=pop_color, fuga_color=fuga_color,
+    )
+    imagen = _suavizar_piel(imagen, suavizar_piel)
+    imagen = _bokeh(imagen, bokeh)
 
     ancho, alto = imagen.size
-    if ancho < 1 or alto < 1:
-        raise ValueError("The image has no valid size.")
-
+    ratio = RELACIONES.get(str(relacion or "Original"))
     if borde_blanco:
         lado = max(ancho, alto)
-        lienzo = Image.new("RGB", (lado, lado), (255, 255, 255))
-        lienzo.paste(imagen, ((lado - ancho) // 2, (lado - alto) // 2))
+        grosor = _numero_ajuste(borde_grosor, 0, 100)
+        margen = int(round(lado * (grosor / 100.0) * 0.18))
+        extra = int(round(lado * 0.16)) if polaroid else 0
+        ancho_marco = ancho + 2 * margen
+        alto_marco = alto + 2 * margen + extra
+        if polaroid:
+            lienzo_w, lienzo_h = ancho_marco, alto_marco
+        else:
+            lienzo_w = lienzo_h = max(ancho_marco, alto_marco)
+        if ratio:
+            if lienzo_w / float(lienzo_h) > ratio:
+                lienzo_h = max(lienzo_h, int(round(lienzo_w / ratio)))
+            else:
+                lienzo_w = max(lienzo_w, int(round(lienzo_h * ratio)))
+        opcion = str(fondo or "Border colour")
+        if opcion == "Blurred photo":
+            lienzo = ImageOps.fit(
+                imagen, (lienzo_w, lienzo_h), Image.Resampling.LANCZOS
+            )
+            lienzo = lienzo.filter(ImageFilter.GaussianBlur(max(2, lado / 45)))
+            lienzo = ImageEnhance.Brightness(lienzo).enhance(0.72)
+        elif opcion == "Photo colour":
+            color = imagen.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
+            lienzo = Image.new("RGB", (lienzo_w, lienzo_h), color)
+        else:
+            lienzo = Image.new("RGB", (lienzo_w, lienzo_h), _hex_color(borde_color))
+        x = (lienzo_w - ancho) // 2
+        if polaroid:
+            y = margen
+        else:
+            y = (lienzo_h - alto) // 2
+        lienzo.paste(imagen, (x, y))
         imagen = lienzo
     else:
-        relacion = ancho / alto
-        objetivo = min(max(relacion, LADO_MIN), LADO_MAX)
-        if objetivo != relacion:
-            alto_recorte = max(1, int(round(ancho / objetivo)))
-            imagen = ImageOps.fit(
-                imagen, (ancho, alto_recorte), Image.Resampling.LANCZOS
-            )
+        proporcion = ancho / alto
+        objetivo = min(max(proporcion, LADO_MIN), LADO_MAX)
+        if ratio:
+            objetivo = ratio
+        if abs(objetivo - proporcion) > 1e-4:
+            if objetivo < proporcion:
+                ancho_recorte = max(1, int(round(alto * objetivo)))
+                imagen = ImageOps.fit(
+                    imagen, (ancho_recorte, alto), Image.Resampling.LANCZOS
+                )
+            else:
+                alto_recorte = max(1, int(round(ancho / objetivo)))
+                imagen = ImageOps.fit(
+                    imagen, (ancho, alto_recorte), Image.Resampling.LANCZOS
+                )
 
     if imagen.width > 1440:
         nuevo_alto = int(round(imagen.height * 1440 / imagen.width))
         imagen = imagen.resize((1440, max(1, nuevo_alto)), Image.Resampling.LANCZOS)
-    return imagen
+    return _encuadrar(imagen, zoom, centro_x, centro_y)
 
 
 def fuente_firma(tamano, letra="Segoe UI"):
@@ -421,13 +1385,55 @@ def fuente_firma(tamano, letra="Segoe UI"):
         return ImageFont.load_default()
 
 
+def _dibujar_logo(imagen, ruta, posicion="abajo_derecha", estilo=None):
+    """Pega un logo PNG en una esquina, con la opacidad y el tamaño pedidos.
+
+    Devuelve None si el archivo no se puede abrir, para usar el texto.
+    """
+    try:
+        with Image.open(ruta) as abierto:
+            logo = abierto.convert("RGBA")
+    except (OSError, UnidentifiedImageError, ValueError):
+        return None
+    if logo.width < 1 or logo.height < 1:
+        return None
+    estilo = estilo or {}
+    try:
+        factor = float(estilo.get("tamano", 1.0))
+    except (TypeError, ValueError):
+        factor = 1.0
+    opacidad = min(max(float(estilo.get("opacidad", 1.0)), 0.0), 1.0)
+    ancho = max(8, int(round(imagen.width * 0.16 * factor)))
+    alto = max(1, int(round(logo.height * ancho / logo.width)))
+    logo = logo.resize((ancho, alto), Image.Resampling.LANCZOS)
+    if opacidad < 0.999:
+        alfa = logo.split()[-1].point(lambda a: int(round(a * opacidad)))
+        logo.putalpha(alfa)
+    margen = max(6, imagen.width // 32)
+    if "derecha" in posicion:
+        x = imagen.width - margen - ancho
+    else:
+        x = margen
+    if "arriba" in posicion:
+        y = margen
+    else:
+        y = imagen.height - margen - alto
+    base = imagen.convert("RGBA")
+    base.alpha_composite(logo, (max(0, x), max(0, y)))
+    return base.convert("RGB")
+
+
 def dibujar_firma(imagen, texto, posicion="abajo_derecha", estilo=None):
-    """Escribe la firma en una esquina de la foto, con borde para leerla."""
+    """Escribe la firma (texto o logo) en una esquina de la foto."""
+    estilo = estilo or {}
+    logo = str(estilo.get("logo") or "").strip()
+    if logo:
+        con_logo = _dibujar_logo(imagen, logo, posicion, estilo)
+        if con_logo is not None:
+            return con_logo
     texto = (texto or "").strip()
     if not texto:
         return imagen
-
-    estilo = estilo or {}
     factor = float(estilo.get("tamano", 1.0))
     opacidad = min(max(float(estilo.get("opacidad", 1.0)), 0.0), 1.0)
     letra = estilo.get("letra", "Segoe UI")
@@ -677,11 +1683,32 @@ def pasar_a_srgb(imagen, perfil):
 
 def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
                   posicion="abajo_derecha", estilo=None, giro=0,
-                  voltear=False):
-    """Copia la foto como JPEG, ajustada y con la firma si se pidió."""
+                  voltear=False, filtro="None", zoom=1.0, centro_x=0.5,
+                  centro_y=0.5, ajustes=None, efectos=None,
+                  borde_color="#ffffff", borde_grosor=0, polaroid=False,
+                  fondo="Border colour", enderezar=0, bokeh=0,
+                  suavizar_piel=0, perspectiva=0, relacion="Original",
+                  tono_sombras=TONO_SOMBRAS_DEFECTO,
+                  tono_luces=TONO_LUCES_DEFECTO,
+                  duo_negro=DUO_NEGRO_DEFECTO,
+                  duo_claro=DUO_CLARO_DEFECTO,
+                  pop_color=POP_COLOR_DEFECTO,
+                  fuga_color=FUGA_COLOR_DEFECTO, calidad=92):
+    """Copia la foto como JPEG, ajustada, editada y con la firma si se pidió."""
     with Image.open(origen) as original:
         perfil = original.info.get("icc_profile")
-        imagen = ajustar_imagen(original, borde_blanco, giro, voltear)
+        imagen = ajustar_imagen(
+            original, borde_blanco, giro, voltear, filtro,
+            zoom=zoom, centro_x=centro_x, centro_y=centro_y,
+            ajustes=ajustes, efectos=efectos, borde_color=borde_color,
+            borde_grosor=borde_grosor, polaroid=polaroid, fondo=fondo,
+            enderezar=enderezar, bokeh=bokeh,
+            suavizar_piel=suavizar_piel,
+            perspectiva=perspectiva, relacion=relacion,
+            tono_sombras=tono_sombras, tono_luces=tono_luces,
+            duo_negro=duo_negro, duo_claro=duo_claro,
+            pop_color=pop_color, fuga_color=fuga_color,
+        )
     imagen, perfil = pasar_a_srgb(imagen, perfil)
     imagen = dibujar_firma(imagen, firma, posicion, estilo)
 
@@ -690,10 +1717,11 @@ def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
     while destino.exists():
         destino = Path(carpeta) / (Path(origen).stem + f"_{numero}.jpg")
         numero += 1
+    calidad = _numero_ajuste(calidad, 1, 100, 92)
     if perfil:
-        imagen.save(destino, "JPEG", quality=92, icc_profile=perfil)
+        imagen.save(destino, "JPEG", quality=calidad, icc_profile=perfil)
     else:
-        imagen.save(destino, "JPEG", quality=92)
+        imagen.save(destino, "JPEG", quality=calidad)
     return destino
 
 
@@ -755,6 +1783,11 @@ def segundos_hasta_manana(margen=120):
     return max(60, int(manana - time.time()) + margen)
 
 
+def _ahora():
+    """Fecha y hora local. En las pruebas se cambia por un reloj falso."""
+    return datetime.now()
+
+
 class Detenido(Exception):
     """El usuario pulsó «Detener»."""
 
@@ -800,6 +1833,55 @@ def mensaje_claro(error):
     return str(error)
 
 
+def limpiar_hash(texto):
+    """Devuelve un SHA256 de 64 digitos en minuscula, o una cadena vacia."""
+    valor = str(texto or "").strip().strip("`").strip().lower()
+    if valor.startswith("sha256:"):
+        valor = valor[7:].strip()
+    if re.fullmatch(r"[0-9a-f]{64}", valor):
+        return valor
+    return ""
+
+
+def sha256_archivo(ruta):
+    """SHA256 de un archivo, en hexadecimal minuscula."""
+    resumen = hashlib.sha256()
+    with open(ruta, "rb") as archivo:
+        for parte in iter(lambda: archivo.read(1024 * 1024), b""):
+            resumen.update(parte)
+    return resumen.hexdigest()
+
+
+def sha256_publicado(texto, nombre):
+    """SHA256 de un archivo en las notas de la release o en SUMAS.txt."""
+    buscado = Path(str(nombre or "")).name.lower()
+    if not buscado:
+        return ""
+    for linea in str(texto or "").splitlines():
+        limpia = linea.strip()
+        partes = limpia.split()
+        if len(partes) >= 2:
+            valor = limpiar_hash(partes[0])
+            archivo = partes[-1].lstrip("*").lower()
+            if valor and Path(archivo).name == buscado:
+                return valor
+        if not (limpia.startswith("|") and limpia.endswith("|")):
+            continue
+        celdas = [
+            celda.strip().strip("`").strip()
+            for celda in limpia.strip("|").split("|")
+        ]
+        if len(celdas) < 2:
+            continue
+        if celdas[0].lstrip("*").lower() != buscado:
+            continue
+        for celda in celdas[1:]:
+            valor = limpiar_hash(celda)
+            if valor:
+                return valor
+    return ""
+
+
 def ruta_recurso(nombre):
     """Archivo de la app (logo, icono), también dentro del .exe."""
     carpeta = Path(getattr(sys, "_MEIPASS", BASE_DIR))
@@ -822,15 +1904,31 @@ def imagen_logo(alto):
     return logo.resize((ancho, alto), Image.Resampling.LANCZOS)
 
 
-def imagen_marca(alto):
-    """El dibujo del logo (cámara y avión), sin la palabra, al alto pedido."""
+MINIATURA_LADO = 38
+
+
+def miniatura_foto(ruta, lado=MINIATURA_LADO, fondo=TARJETA_ALT):
+    """Devuelve una miniatura cuadrada de la foto, o None si no se abre."""
     try:
-        with Image.open(ruta_recurso(LOGO_MARCA)) as original:
-            marca = original.convert("RGBA")
-    except (OSError, UnidentifiedImageError):
+        with Image.open(ruta) as abierta:
+            try:
+                abierta.draft("RGB", (lado * 2, lado * 2))
+            except AttributeError:
+                pass
+            imagen = ImageOps.exif_transpose(abierta)
+            con_alfa = imagen.mode in ("RGBA", "LA", "P")
+            imagen = imagen.convert("RGBA" if con_alfa else "RGB")
+            imagen.thumbnail((lado - 4, lado - 4), Image.Resampling.LANCZOS)
+            caja = Image.new("RGB", (lado, lado), fondo)
+            x = (lado - imagen.width) // 2
+            y = (lado - imagen.height) // 2
+            if con_alfa:
+                caja.paste(imagen, (x, y), imagen.split()[-1])
+            else:
+                caja.paste(imagen, (x, y))
+            return caja
+    except (OSError, UnidentifiedImageError, ValueError):
         return None
-    ancho = max(1, round(marca.width * alto / marca.height))
-    return marca.resize((ancho, alto), Image.Resampling.LANCZOS)
 
 
 def icono_fijo():
@@ -847,6 +1945,189 @@ def icono_fijo():
     return destino
 
 
+def _excluida_copia(relativa):
+    """Dice si un archivo de datos queda fuera de las copias automaticas."""
+    texto = relativa.as_posix()
+    for patron in COPIA_EXCLUIR:
+        if texto == patron or texto.startswith(patron + "/"):
+            return True
+    return False
+
+
+def copiar_datos(destino, ligera=False):
+    """Guarda la carpeta datos en un .zip y devuelve los nombres guardados."""
+    destino = Path(destino)
+    raiz = Path(DATA_DIR)
+    guardados = []
+    with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as copia:
+        if not raiz.is_dir():
+            return guardados
+        destino_ruta = destino.resolve()
+        for ruta in sorted(raiz.rglob("*")):
+            if not ruta.is_file() or ruta.resolve() == destino_ruta:
+                continue
+            relativa = ruta.relative_to(raiz)
+            if ligera and _excluida_copia(relativa):
+                continue
+            nombre = relativa.as_posix()
+            copia.write(ruta, nombre)
+            guardados.append(nombre)
+    return guardados
+
+
+def verificar_copia(ruta, esperados):
+    """Abre el .zip y comprueba que se lee bien y que tiene sus archivos."""
+    with zipfile.ZipFile(ruta) as copia:
+        roto = copia.testzip()
+        if roto is not None:
+            raise zipfile.BadZipFile(f"damaged file: {roto}")
+        nombres = set(copia.namelist())
+    faltan = sorted(nombre for nombre in esperados if nombre not in nombres)
+    if faltan:
+        raise zipfile.BadZipFile(
+            "missing files in the backup: " + ", ".join(faltan[:3])
+        )
+
+
+def _conservar_copias(carpeta):
+    """Deja solo las ultimas COPIA_MAX copias automaticas."""
+    copias = sorted(
+        ruta for ruta in Path(carpeta).glob("datos-*.zip")
+        if ruta.is_file()
+    )
+    for vieja in copias[:-COPIA_MAX]:
+        try:
+            vieja.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def hacer_copia_automatica(ahora=None):
+    """Hace una copia de datos y borra las viejas: quedan las ultimas 3."""
+    ahora = ahora or _ahora()
+    carpeta = Path(BACKUPS_DIR)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    for sobrante in carpeta.glob("datos-*.zip.tmp"):
+        try:
+            sobrante.unlink(missing_ok=True)
+        except OSError:
+            pass
+    base = "datos-" + ahora.strftime("%Y-%m-%d_%H%M%S")
+    destino = carpeta / (base + ".zip")
+    numero = 2
+    while destino.exists():
+        destino = carpeta / f"{base}-{numero}.zip"
+        numero += 1
+    temporal = destino.with_suffix(".zip.tmp")
+    try:
+        nombres = copiar_datos(temporal, ligera=True)
+        verificar_copia(temporal, nombres)
+        temporal.replace(destino)
+    except Exception:
+        try:
+            temporal.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    _conservar_copias(carpeta)
+    return destino
+
+
+def fecha_copia(nombre):
+    """Convierte datos-2026-12-24_090000.zip en '2026-12-24 09:00'."""
+    texto = Path(nombre).stem
+    if texto.startswith("datos-"):
+        texto = texto[6:]
+    texto = re.sub(r"-\d+$", "", texto)
+    try:
+        momento = datetime.strptime(texto, "%Y-%m-%d_%H%M%S")
+    except ValueError:
+        return texto
+    return momento.strftime("%Y-%m-%d %H:%M")
+
+
+def tamano_texto(tamano):
+    """Pasa un tamano en bytes a un texto corto, como '1.2 MB'."""
+    try:
+        tamano = int(tamano)
+    except (TypeError, ValueError):
+        tamano = 0
+    if tamano >= 1024 * 1024:
+        return f"{tamano / (1024 * 1024):.1f} MB"
+    if tamano >= 1024:
+        return f"{tamano / 1024:.0f} KB"
+    return f"{tamano} B"
+
+
+def copias_automaticas():
+    """Devuelve (ruta, fecha, tamano) de las copias, de la mas nueva atras."""
+    try:
+        rutas = sorted(
+            (ruta for ruta in Path(BACKUPS_DIR).glob("datos-*.zip")
+             if ruta.is_file()),
+            reverse=True,
+        )
+    except OSError:
+        return []
+    salida = []
+    for ruta in rutas:
+        try:
+            tamano = ruta.stat().st_size
+        except OSError:
+            tamano = 0
+        salida.append((ruta, fecha_copia(ruta.name), tamano))
+    return salida
+
+
+def comando_inicio():
+    """Comando para abrir SnaplyAI al iniciar Windows, en la bandeja."""
+    if getattr(sys, "frozen", False):
+        return f'"{Path(sys.executable).resolve()}" --tray'
+    return (
+        f'"{Path(sys.executable).resolve()}" '
+        f'"{Path(__file__).resolve()}" --tray'
+    )
+
+
+def inicio_con_windows():
+    """Devuelve True si SnaplyAI arranca con Windows."""
+    if winreg is None:
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_CLAVE) as clave:
+            valor, _tipo = winreg.QueryValueEx(clave, RUN_NOMBRE)
+    except OSError:
+        return False
+    return str(valor).strip().lower() == comando_inicio().lower()
+
+
+def poner_inicio_windows(activo):
+    """Activa o quita SnaplyAI del arranque de Windows. True si pudo."""
+    if winreg is None:
+        return False
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, RUN_CLAVE, 0, winreg.KEY_SET_VALUE
+        ) as clave:
+            if activo:
+                winreg.SetValueEx(
+                    clave, RUN_NOMBRE, 0, winreg.REG_SZ, comando_inicio()
+                )
+            else:
+                try:
+                    winreg.DeleteValue(clave, RUN_NOMBRE)
+                except FileNotFoundError:
+                    pass
+    except OSError:
+        return False
+    return True
+
+
+def pedir_bandeja(argumentos):
+    """Devuelve True si la app se abrió minimizada en la bandeja."""
+    return "--tray" in [str(arg).lower() for arg in argumentos]
+
+
 class App:
     def __init__(self, raiz, fotos_iniciales=None):
         self.raiz = raiz
@@ -854,6 +2135,7 @@ class App:
         self.cliente = None
         self.cuenta = ""
         self.fotos = []
+        self._miniaturas = {}
         self.ignoradas = set()
         self.publicadas = {}
         self.huellas = set()
@@ -870,6 +2152,24 @@ class App:
         self._ventana_textos = None
         self._ventana_caption = None
         self._ventana_textos_fotos = None
+        self._ventana_efectos = None
+        self._panel_grande = None
+        self._foto_vista_grande = None
+        self._botones_grande = None
+        self._zoom_grande = False
+        self._grande_base = None
+        self._grande_ruta = None
+        self._grande_tam = (0, 0)
+        self._grande_mirando = False
+        self._grande_pan = None
+        self._arrastrando_grande = False
+        self._arrastre_grande_inicio = None
+        self._item_grande = None
+        self._texto_grande = None
+        self._tam_caja_grande = (0, 0)
+        self._lienzo_panel_grande = None
+        self._dentro_panel_grande = None
+        self._ajustar_panel_grande = None
         self.avisadas = set()
         self.rechazadas = 0
         self.cola = queue.Queue()
@@ -879,6 +2179,7 @@ class App:
         self._url_version = ""
         self._url_instalador = ""
         self._tamano_instalador = 0
+        self._hash_instalador = ""
         self._desde = time.time()
         self._ventana_normal = ""
         self.var_vigilar = tk.BooleanVar(value=False)
@@ -891,10 +2192,20 @@ class App:
         self._auto_aviso = ""
         self._auto_fallido = ""
         self._motivo_auto = ""
+        self._auto_intento = None
+        self._auto_reintento = None
+        self._auto_avisado = ""
+        self._auto_conectando = False
+        self._auto_conexion_espera = None
         self._motivo_lote = ""
         self._id_auto = None
+        self._id_copia = None
+        self._copia_auto = ""
+        self._copia_haciendo = False
+        self._copia_pendiente = None
         self._cargando_ajustes = False
         self.var_tray = tk.BooleanVar(value=False)
+        self.var_inicio = tk.BooleanVar(value=bool(inicio_con_windows()))
         self._icono_tray = None
         self._saliendo = False
         self.var_carpeta = tk.StringVar(value="")
@@ -915,6 +2226,53 @@ class App:
         self.var_cantidades_ia = tk.StringVar(value="1")
         self.var_etiquetas_ia = tk.StringVar(value="12")
         self.transformaciones = {}
+        self.var_filtro = tk.StringVar(value="None")
+        self._mirando_antes = False
+        self.var_zoom = tk.DoubleVar(value=1.0)
+        self.var_ajustes = {
+            clave: tk.DoubleVar(value=0) for clave in AJUSTES_DEFECTO
+        }
+        self.var_efectos = {
+            clave: tk.DoubleVar(value=0) for clave in EFECTOS_DEFECTO
+        }
+        self.var_colores_efecto = {
+            clave: tk.StringVar(value=valor)
+            for clave, valor in COLORES_EFECTO.items()
+        }
+        self.var_enderezar = tk.DoubleVar(value=0)
+        self.var_perspectiva = tk.DoubleVar(value=0)
+        self.var_relacion = tk.StringVar(value="Original")
+        self.var_bokeh = tk.DoubleVar(value=0)
+        self.var_suavizar_piel = tk.DoubleVar(value=0)
+        self.var_fondo = tk.StringVar(value="Border colour")
+        self.var_borde_color = tk.StringVar(value="White")
+        self._borde_hex = "#ffffff"
+        self.var_borde_grosor = tk.DoubleVar(value=0)
+        self.var_polaroid = tk.BooleanVar(value=False)
+        self.var_firma_logo = tk.BooleanVar(value=False)
+        self.ruta_logo_firma = ""
+        # Historial de Deshacer: estados completos de las fotos, el marco y la firma.
+        self.historial_pila = []
+        self.historial_pos = -1
+        self._look_antes = None
+        self._historial_fusion = None
+        self._restaurando_historial = False
+        self._sin_historial = 0
+        self.estilos = {}
+        self.estilo_defecto = ""
+        self._actualizando_estilo = False
+        self._actualizando_controles = False
+        self._id_vista = None
+        self._arrastrando_vista = False
+        self._arrastre_inicio = None
+        self._deslizando = False
+        self._desliz_widget = None
+        self._cierre_desliz = None
+        self._vista_tam = None
+        self._vista_base = None
+        self._vista_base_pequena = None
+        self._id_ajuste_vista = None
+        self._alto_vista_actual = 0
         self.var_hashtags = tk.BooleanVar(value=False)
         self.var_camara = tk.BooleanVar(value=False)
         self.var_gps = tk.BooleanVar(value=False)
@@ -931,6 +2289,7 @@ class App:
         self.nombre_hashtag = ""
         self.hashtags_por_post = 15
         self.hashtags_turno = 0
+        self.export_calidad = 92
         self._ventana_hashtags = None
         self._ventana_revision = None
         self.detener = threading.Event()
@@ -952,14 +2311,17 @@ class App:
         self._cargar_posts()
         self._cargar_textos()
         self._cargar_borrador()
+        self._cargar_estilos()
         if fotos_iniciales:
             self._agregar_rutas(fotos_iniciales)
+        self._reiniciar_historial()
         raiz.protocol("WM_DELETE_WINDOW", self._cerrar)
         raiz.bind("<Configure>", self._recordar_ventana)
         raiz.bind("<Unmap>", self._al_minimizar, add="+")
         self._id_cola = raiz.after(150, self._revisar_cola)
         self._id_carpeta = raiz.after(2000, self._revisar_carpeta)
         self._id_auto = raiz.after(15000, self._revisar_auto)
+        self._id_copia = raiz.after(8000, self._revisar_copia_automatica)
         if SESSION_FILE.exists():
             raiz.after(900, self.conectar)
         raiz.after(2500, self._revisar_version)
@@ -1040,6 +2402,18 @@ class App:
                    background=[("active", CIAN), ("pressed", CIAN)],
                    arrowcolor=[("active", "#07070f")])
 
+        estilo.configure("Fotos.Treeview", background=TARJETA_ALT,
+                         fieldbackground=TARJETA_ALT, foreground=TEXTO,
+                         bordercolor=TARJETA_ALT, lightcolor=TARJETA_ALT,
+                         darkcolor=TARJETA_ALT, borderwidth=0, relief="flat",
+                         rowheight=44, font=(FUENTE, 9))
+        estilo.map("Fotos.Treeview",
+                   background=[("selected", ACENTO)],
+                   foreground=[("selected", "#ffffff")])
+        estilo.layout("Fotos.Treeview", [
+            ("Fotos.Treeview.treearea", {"sticky": "nswe"}),
+        ])
+
         self.raiz.option_add("*TCombobox*Listbox.background", TARJETA_ALT)
         self.raiz.option_add("*TCombobox*Listbox.foreground", TEXTO)
         self.raiz.option_add("*TCombobox*Listbox.selectBackground", ACENTO)
@@ -1114,6 +2488,49 @@ class App:
         lienzo.bind("<Configure>", ajustar)
         marco.bind("<Configure>", ajustar)
         return marco
+
+    def _columna_vista(self, padre, ancho=0, padx=(0, 0)):
+        """Columna derecha: la foto fija arriba y los controles con barra.
+
+        Devuelve (marco_fijo, marco_con_barra). La tarjeta de la foto
+        queda fuera de la barra, para verla siempre mientras se baja por
+        los ajustes.
+        """
+        caja = tk.Frame(padre, bg=FONDO)
+        caja.pack(side="right", fill="both", padx=padx)
+        fija = tk.Frame(caja, bg=FONDO)
+        fija.pack(side="top", fill="x")
+        self.pie_derecha = tk.Frame(caja, bg=FONDO)
+        self.pie_derecha.pack(side="bottom", fill="x")
+        resto = tk.Frame(caja, bg=FONDO)
+        resto.pack(side="top", fill="both", expand=True)
+        lienzo = tk.Canvas(resto, bg=FONDO, highlightthickness=0, bd=0,
+                           width=ancho)
+        barra = ttk.Scrollbar(resto, orient="vertical",
+                              command=lienzo.yview)
+        lienzo.configure(yscrollcommand=barra.set)
+        barra.pack(side="right", fill="y")
+        lienzo.pack(side="left", fill="both", expand=True)
+        marco = tk.Frame(lienzo, bg=FONDO)
+        ventana = lienzo.create_window((0, 0), window=marco, anchor="nw")
+
+        def ajustar(_evento=None):
+            ancho_actual = max(340, lienzo.winfo_width())
+            alto = max(marco.winfo_reqheight(), lienzo.winfo_height())
+            lienzo.itemconfigure(ventana, width=ancho_actual, height=alto)
+            lienzo.configure(scrollregion=(0, 0, ancho_actual, alto))
+            # La tarjeta fija termina donde la zona con barra, no sobre
+            # la barra.
+            fija.pack_configure(padx=(0, barra.winfo_width()))
+            self.pie_derecha.pack_configure(padx=(0, barra.winfo_width()))
+
+        lienzo.bind("<Configure>", ajustar)
+        marco.bind("<Configure>", ajustar)
+        caja.bind("<Configure>", self._al_redimensionar_vista)
+        self.caja_derecha = caja
+        self.marco_vista_fija = fija
+        self._ajustar_derecha = ajustar
+        return fija, marco
 
     def _ventana_secundaria(self, titulo):
         """Crea una ventana con el marco de la app: título y línea."""
@@ -1227,6 +2644,7 @@ class App:
         self.raiz.bind("<Control-p>", lambda _e: self.publicar())
         self.raiz.bind("<Control-o>", lambda _e: self.agregar_fotos())
         self.raiz.bind("<Delete>", self._atajo_quitar)
+        self._atajos_edicion(self.raiz)
 
         fila_estado = tk.Frame(marco, bg=FONDO)
         fila_estado.pack(fill="x", pady=(0, 12))
@@ -1241,6 +2659,12 @@ class App:
         )
         casilla_tray.configure(command=self._cambiar_tray)
         casilla_tray.pack(side="right")
+        casilla_inicio = self._casilla(
+            fila_estado, "Start with Windows (minimized to tray)",
+            self.var_inicio,
+        )
+        casilla_inicio.configure(command=self._cambiar_inicio)
+        casilla_inicio.pack(side="right", padx=(0, 10))
 
         self.barra_fallos = tk.Frame(
             marco, bg=FONDO_FALLO, highlightbackground=COLOR_FALLO,
@@ -1265,36 +2689,54 @@ class App:
         self.cuerpo = cuerpo
         cuerpo.pack(fill="both", expand=True)
 
-        derecha = self._columna(cuerpo, ancho=399, padx=(16, 0))
+        derecha_fija, derecha = self._columna_vista(
+            cuerpo, ancho=399, padx=(16, 0)
+        )
 
         izquierda = self._columna(cuerpo)
 
         # --- Cuenta ---
         _, cuenta = self._tarjeta(izquierda, "1 · YOUR ACCOUNT")
 
-        tk.Label(cuenta, text="Username", bg=TARJETA, fg=TEXTO_SUAVE,
+        self.fila_cuenta_conectada = tk.Frame(cuenta, bg=TARJETA)
+        self.etiqueta_conectada = tk.Label(
+            self.fila_cuenta_conectada, text="", bg=TARJETA, fg=EXITO,
+            font=(FUENTE, 10, "bold"), anchor="w",
+        )
+        self.etiqueta_conectada.pack(side="left")
+        ttk.Button(
+            self.fila_cuenta_conectada, text="Change account",
+            command=self._cambiar_cuenta,
+        ).pack(side="right")
+
+        self.formulario_cuenta = tk.Frame(cuenta, bg=TARJETA)
+        self.formulario_cuenta.pack(fill="x")
+        formulario = self.formulario_cuenta
+
+        tk.Label(formulario, text="Username", bg=TARJETA, fg=TEXTO_SUAVE,
                  font=(FUENTE, 9)).grid(row=0, column=0, sticky="w")
-        self.entrada_usuario = ttk.Entry(cuenta, width=18)
+        self.entrada_usuario = ttk.Entry(formulario, width=18)
         self.entrada_usuario.grid(row=0, column=1, padx=(8, 16), sticky="w")
 
-        tk.Label(cuenta, text="Password", bg=TARJETA, fg=TEXTO_SUAVE,
+        tk.Label(formulario, text="Password", bg=TARJETA, fg=TEXTO_SUAVE,
                  font=(FUENTE, 9)).grid(row=0, column=2, sticky="w")
-        self.entrada_clave = ttk.Entry(cuenta, width=18, show="\u2022")
+        self.entrada_clave = ttk.Entry(formulario, width=18, show="\u2022")
         self.entrada_clave.grid(row=0, column=3, padx=(8, 16), sticky="w")
         self.entrada_clave.bind("<Return>", lambda _e: self.conectar())
 
         self.boton_conectar = ttk.Button(
-            cuenta, text="Connect", command=self.conectar, style="Acento.TButton"
+            formulario, text="Connect", command=self.conectar,
+            style="Acento.TButton",
         )
         self.boton_conectar.grid(row=0, column=4, sticky="w")
 
         self.var_recordar = tk.BooleanVar(value=True)
-        self._casilla(cuenta, "Remember username", self.var_recordar).grid(
+        self._casilla(formulario, "Remember username", self.var_recordar).grid(
             row=1, column=0, columnspan=2, sticky="w", pady=(10, 0)
         )
         self.var_recordar_clave = tk.BooleanVar(value=False)
         self._casilla(
-            cuenta, "Remember password", self.var_recordar_clave
+            formulario, "Remember password", self.var_recordar_clave
         ).grid(row=1, column=2, columnspan=3, sticky="w", pady=(10, 0))
         self.var_recordar.trace_add("write", self._olvidar_clave_si_toca)
         self.var_recordar_clave.trace_add("write", self._olvidar_clave_si_toca)
@@ -1306,15 +2748,17 @@ class App:
         fila_lista = tk.Frame(fotos, bg=TARJETA)
         fila_lista.pack(fill="both", expand=True)
 
-        self.lista = tk.Listbox(
-            fila_lista, height=5, activestyle="none", bg=TARJETA_ALT, fg=TEXTO,
-            selectbackground=ACENTO, selectforeground="#ffffff", highlightthickness=0,
-            bd=0, font=(FUENTE, 9), exportselection=False,
-            selectmode="extended",
+        self.lista = ttk.Treeview(
+            fila_lista, show="tree", columns=(), height=4,
+            selectmode="extended", style="Fotos.Treeview",
         )
+        self.lista.column("#0", width=260, minwidth=140, stretch=True)
         self.lista.pack(side="left", fill="both", expand=True)
-        self.lista.bind("<<ListboxSelect>>", self._mostrar_vista)
+        self.lista.tag_configure("fallo", foreground=COLOR_FALLO)
+        self.lista.bind("<<TreeviewSelect>>", self._al_seleccionar_lista)
         self.lista.bind("<Button-1>", self._recordar_fila, add="+")
+        self.lista.bind("<Left>", self._atajo_foto_anterior)
+        self.lista.bind("<Right>", self._atajo_foto_siguiente)
         barra = ttk.Scrollbar(fila_lista, orient="vertical", command=self.lista.yview)
         barra.pack(side="left", fill="y", padx=(6, 0))
         self.lista.configure(yscrollcommand=barra.set)
@@ -1500,8 +2944,23 @@ class App:
         )
         self.combo_posicion.grid(row=1, column=3, padx=(8, 0), pady=(10, 0), sticky="w")
 
+        fila_logo = tk.Frame(ajustes, bg=TARJETA)
+        fila_logo.grid(row=2, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        self._casilla(
+            fila_logo, "Use my own image as signature", self.var_firma_logo
+        ).pack(side="left")
+        ttk.Button(
+            fila_logo, text="Upload image…", width=14,
+            command=self.elegir_logo,
+        ).pack(side="left", padx=(10, 8))
+        self.etiqueta_logo = tk.Label(
+            fila_logo, text="No image", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 8), anchor="w",
+        )
+        self.etiqueta_logo.pack(side="left")
+
         opciones = tk.Frame(ajustes, bg=TARJETA)
-        opciones.grid(row=2, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        opciones.grid(row=3, column=0, columnspan=4, sticky="w", pady=(10, 0))
 
         tk.Label(opciones, text="Size", bg=TARJETA, fg=TEXTO_SUAVE,
                  font=(FUENTE, 9)).pack(side="left")
@@ -1541,16 +3000,66 @@ class App:
             font=(FUENTE, 8), anchor="w",
         )
         self.etiqueta_opacidad.pack(side="left")
-        self.escala_opacidad.bind(
-            "<ButtonRelease-1>", lambda _e: self._mostrar_vista()
-        )
+        self.escala_opacidad.bind("<ButtonPress-1>", self._empezar_marco)
+        self.escala_opacidad.bind("<ButtonRelease-1>", self._terminar_marco)
 
-        self.var_tamano.trace_add("write", lambda *_: self._mostrar_vista())
-        self.var_letra.trace_add("write", lambda *_: self._mostrar_vista())
-        self.var_borde.trace_add("write", lambda *_: self._mostrar_vista())
-        self.var_firma.trace_add("write", lambda *_: self._mostrar_vista())
-        self.var_posicion.trace_add("write", lambda *_: self._mostrar_vista())
-        self.entrada_firma.bind("<KeyRelease>", lambda _e: self._mostrar_vista())
+        self.var_tamano.trace_add("write", self._cambiar_marco_usuario)
+        self.var_letra.trace_add("write", self._cambiar_marco_usuario)
+        self.var_borde.trace_add("write", self._cambiar_marco_usuario)
+        self.var_firma.trace_add("write", self._cambiar_marco_usuario)
+        self.var_posicion.trace_add("write", self._cambiar_marco_usuario)
+        self.var_opacidad.trace_add("write", self._cambiar_opacidad_usuario)
+        self.entrada_firma.bind("<KeyRelease>", self._escribir_firma)
+        self.entrada_firma.bind("<FocusOut>", self._soltar_firma)
+
+        fila_marco = tk.Frame(ajustes, bg=TARJETA)
+        fila_marco.grid(row=4, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        tk.Label(fila_marco, text="Border colour", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left")
+        self.combo_color_borde = ttk.Combobox(
+            fila_marco, textvariable=self.var_borde_color, state="readonly",
+            width=8, values=list(COLORES_BORDE) + ["Custom…"],
+        )
+        self.combo_color_borde.pack(side="left", padx=(8, 12))
+        self.combo_color_borde.bind("<<ComboboxSelected>>", self._elegir_color_borde)
+        tk.Label(fila_marco, text="Frame", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left")
+        self.escala_marco = tk.Scale(
+            fila_marco, from_=0, to=100, resolution=5, orient="horizontal",
+            variable=self.var_borde_grosor, showvalue=0, length=80, width=12,
+            sliderlength=18, sliderrelief="flat", bg=ACENTO_CLARO, fg=TEXTO,
+            troughcolor="#0a0d1c", bd=0, highlightthickness=0,
+            activebackground=ACENTO_CLARO, command=self._cambiar_marco,
+        )
+        self.escala_marco.pack(side="left", padx=(8, 6))
+        self.etiqueta_marco = tk.Label(
+            fila_marco, text="0%", bg=TARJETA, fg=TEXTO_SUAVE, width=4,
+            font=(FUENTE, 8), anchor="w",
+        )
+        self.etiqueta_marco.pack(side="left")
+        self.escala_marco.bind("<ButtonPress-1>", self._empezar_marco)
+        self.escala_marco.bind("<ButtonRelease-1>", self._terminar_marco)
+
+        fila_fondo = tk.Frame(ajustes, bg=TARJETA)
+        fila_fondo.grid(row=5, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        tk.Label(fila_fondo, text="Background", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left")
+        self.combo_fondo = ttk.Combobox(
+            fila_fondo, textvariable=self.var_fondo, state="readonly",
+            width=14, values=list(FONDOS_FOTO),
+        )
+        self.combo_fondo.pack(side="left", padx=(8, 14))
+        self.combo_fondo.bind(
+            "<<ComboboxSelected>>", lambda _e: self._guardar_ajustes()
+        )
+        self._casilla(
+            fila_fondo, "Polaroid style", self.var_polaroid
+        ).pack(side="left")
+
+        self.var_borde_grosor.trace_add("write", lambda *_: self._cambiar_marco())
+        self.var_polaroid.trace_add("write", self._cambiar_marco_usuario)
+        self.var_fondo.trace_add("write", self._cambiar_marco_usuario)
+        self.var_firma_logo.trace_add("write", self._cambiar_marco_usuario)
 
         # --- Actividad ---
         _, registro = self._tarjeta(izquierda, "5 · ACTIVITY", expandir=True)
@@ -1567,8 +3076,8 @@ class App:
         self.registro.vbar.pack(side="right", fill="y")
         self.registro.configure(yscrollcommand=self.registro.vbar.set)
 
-        # --- Vista previa ---
-        _, vista = self._tarjeta(derecha, "PREVIEW")
+        # --- Vista previa: la foto queda fija y los controles bajan ---
+        _, vista = self._tarjeta(derecha_fija, "PREVIEW")
         self.caja_vista = tk.Frame(
             vista, bg=TARJETA_ALT, width=VISTA_ANCHO, height=VISTA_ALTO,
             highlightthickness=1, bd=0,
@@ -1583,14 +3092,20 @@ class App:
         )
         self.lienzo_vista.pack(fill="both", expand=True)
         self._permitir_soltar(self.lienzo_vista)
+        self.lienzo_vista.bind("<ButtonPress-1>", self._empezar_arrastre)
+        self.lienzo_vista.bind("<B1-Motion>", self._arrastrar_vista)
+        self.lienzo_vista.bind("<ButtonRelease-1>", self._soltar_arrastre)
+        self.lienzo_vista.bind("<Double-Button-1>", self._encajar_evento)
         self._foto_vista = None
 
         self.etiqueta_vista = tk.Label(
             vista, text="No photo", bg=TARJETA, fg=TEXTO_SUAVE,
-            font=(FUENTE, 8), anchor="w", justify="left",
+            font=(FUENTE, 8), anchor="w", justify="left", wraplength=370,
         )
         self.etiqueta_vista.pack(fill="x", pady=(8, 0))
-        fila_giro = tk.Frame(vista, bg=TARJETA)
+
+        _, controles = self._tarjeta(derecha, "EDIT PHOTO")
+        fila_giro = tk.Frame(controles, bg=TARJETA)
         fila_giro.pack(fill="x", pady=(8, 0))
         tk.Label(fila_giro, text="Rotate", bg=TARJETA, fg=TEXTO_SUAVE,
                  font=(FUENTE, 8)).pack(side="left")
@@ -1606,6 +3121,118 @@ class App:
                    command=self.voltear_foto).pack(side="left", padx=(10, 0))
         ttk.Button(fila_giro, text="Reset", width=6,
                    command=self.enderezar_foto).pack(side="left", padx=(4, 0))
+
+        fila_filtro = tk.Frame(controles, bg=TARJETA)
+        fila_filtro.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_filtro, text="Filter", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left")
+        self.combo_filtro = ttk.Combobox(
+            fila_filtro, textvariable=self.var_filtro, state="readonly",
+            width=12, values=list(FILTROS),
+        )
+        self.combo_filtro.pack(side="left", padx=(6, 0))
+        self.combo_filtro.bind("<<ComboboxSelected>>", self._cambiar_filtro)
+        self.boton_comparar = ttk.Button(
+            fila_filtro, text="Before / After", style="TButton",
+        )
+        self.boton_comparar.pack(side="left", padx=(10, 0))
+        self.boton_comparar.bind("<ButtonPress-1>", self._apretar_antes)
+        self.boton_comparar.bind("<ButtonRelease-1>", self._soltar_antes)
+        self.boton_comparar.bind("<FocusOut>", self._soltar_antes)
+
+        fila_zoom = tk.Frame(controles, bg=TARJETA)
+        fila_zoom.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_zoom, text="Zoom", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left")
+        self.escala_zoom = tk.Scale(
+            fila_zoom, from_=1.0, to=3.0, resolution=0.05, orient="horizontal",
+            variable=self.var_zoom, showvalue=0, length=210, width=12,
+            sliderlength=18, sliderrelief="flat", bg=ACENTO_CLARO, fg=TEXTO,
+            troughcolor="#0a0d1c", bd=0, highlightthickness=0,
+            activebackground=ACENTO_CLARO, command=self._cambiar_zoom,
+        )
+        self.escala_zoom.pack(side="left", padx=(8, 6))
+        self.etiqueta_zoom = tk.Label(
+            fila_zoom, text="1.00×", bg=TARJETA, fg=TEXTO_SUAVE, width=5,
+            font=(FUENTE, 8), anchor="w",
+        )
+        self.etiqueta_zoom.pack(side="left")
+        self.escala_zoom.bind("<ButtonPress-1>", self._empezar_deslizador)
+        self.escala_zoom.bind("<ButtonRelease-1>", self._terminar_deslizador)
+
+        fila_edicion = tk.Frame(controles, bg=TARJETA)
+        fila_edicion.pack(fill="x", pady=(6, 0))
+        self.boton_deshacer = ttk.Button(
+            fila_edicion, text="Undo", width=6, state="disabled",
+            command=self.deshacer_foto,
+        )
+        self.boton_deshacer.pack(side="left")
+        self.boton_rehacer = ttk.Button(
+            fila_edicion, text="Redo", width=6, state="disabled",
+            command=self.rehacer_foto,
+        )
+        self.boton_rehacer.pack(side="left", padx=(4, 0))
+        ttk.Button(
+            fila_edicion, text="Fit", width=4, command=self.encajar_foto
+        ).pack(side="left", padx=(10, 0))
+        ttk.Button(
+            fila_edicion, text="Apply to all", command=self.aplicar_a_todas
+        ).pack(side="left", padx=(10, 0))
+
+        fila_estilo = tk.Frame(controles, bg=TARJETA)
+        fila_estilo.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_estilo, text="Style", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left")
+        self.combo_estilo = ttk.Combobox(
+            fila_estilo, state="readonly", width=11, values=[],
+        )
+        self.combo_estilo.pack(side="left", padx=(6, 0))
+        self.combo_estilo.bind("<<ComboboxSelected>>", self._aplicar_estilo)
+        ttk.Button(
+            fila_estilo, text="Save style", command=self.guardar_estilo
+        ).pack(side="left", padx=(6, 0))
+
+        fila_estilo_acciones = tk.Frame(controles, bg=TARJETA)
+        fila_estilo_acciones.pack(fill="x", pady=(4, 0))
+        ttk.Button(
+            fila_estilo_acciones, text="Rename",
+            command=self.renombrar_estilo,
+        ).pack(side="left")
+        ttk.Button(
+            fila_estilo_acciones, text="Delete", command=self.borrar_estilo
+        ).pack(side="left", padx=(6, 0))
+        self.var_estilo_defecto = tk.BooleanVar(value=False)
+        casilla_defecto = self._casilla(
+            fila_estilo_acciones, "Default for new photos",
+            self.var_estilo_defecto,
+        )
+        casilla_defecto.configure(command=self._cambiar_estilo_defecto)
+        casilla_defecto.pack(side="left", padx=(10, 0))
+
+        fila_efectos = tk.Frame(controles, bg=TARJETA)
+        fila_efectos.pack(fill="x", pady=(4, 0))
+        self.boton_efectos = ttk.Button(
+            fila_efectos, text="Adjust & effects ▸",
+            command=self._plegar_efectos,
+        )
+        self.boton_efectos.pack(side="left")
+        self.boton_efectos_grande = ttk.Button(
+            fila_efectos, text="Big preview",
+            command=self.abrir_ventana_efectos,
+        )
+        self.boton_efectos_grande.pack(side="left", padx=(8, 0))
+
+        self.paneles_efecto = []
+        principal = self._crear_panel_efectos(controles, empaquetar=False)
+        self.panel_efectos = principal["frame"]
+        self.etiquetas_ajustes = principal["etiquetas_ajustes"]
+        self.etiquetas_efectos = principal["etiquetas_efectos"]
+        self.botones_colores_efecto = principal["botones_colores"]
+        self.etiqueta_enderezar = principal["etiquetas"]["enderezar"]
+        self.etiqueta_perspectiva = principal["etiquetas"]["perspectiva"]
+        self.etiqueta_bokeh = principal["etiquetas"]["bokeh"]
+        self.etiqueta_piel = principal["etiquetas"]["piel"]
+        self._panel_efectos_abierto = False
 
         # --- Destino y acción, pegado al borde inferior ---
         tarjeta_publicar, accion = self._tarjeta(derecha, "PUBLISH")
@@ -1715,8 +3342,13 @@ class App:
         )
         self.progreso.pack(fill="x", pady=(14, 10))
 
-        fila_botones = tk.Frame(accion, bg=TARJETA)
-        fila_botones.pack(fill="x")
+        pie = tk.Frame(
+            self.pie_derecha, bg=TARJETA, highlightthickness=1,
+            highlightbackground=BORDE, bd=0,
+        )
+        pie.pack(fill="x", pady=(8, 0))
+        fila_botones = tk.Frame(pie, bg=TARJETA)
+        fila_botones.pack(fill="x", padx=14, pady=9)
         self.boton_publicar = ttk.Button(
             fila_botones, text="Publish", command=self.publicar,
             state="disabled", style="Acento.TButton",
@@ -1726,6 +3358,10 @@ class App:
             fila_botones, text="Stop", command=self.detener_tanda, state="disabled"
         )
         self.boton_detener.pack(side="right", padx=(0, 8))
+        self.boton_exportar = ttk.Button(
+            fila_botones, text="Export JPG…", command=self.exportar_fotos
+        )
+        self.boton_exportar.pack(side="left")
 
         self.var_destino.trace_add("write", lambda *_: self._actualizar_destino())
         self._actualizar_destino()
@@ -1770,6 +3406,17 @@ class App:
             self._minuto_auto(fecha.strftime("%Y-%m-%d")),
         )
 
+    def _auto_pendiente_hoy(self, ahora=None):
+        """True si el auto post de hoy ya llego a su hora y no se hizo."""
+        if not self.var_auto.get():
+            return False
+        ahora = ahora or _ahora()
+        if ahora.weekday() not in self._dias_auto():
+            return False
+        if self._auto_hecho == ahora.strftime("%Y-%m-%d"):
+            return False
+        return ahora >= self._momento_auto(ahora.date())
+
     def _proxima_auto(self, ahora=None):
         """El proximo dia y hora en que va a publicar, o None."""
         if not self.var_auto.get():
@@ -1777,7 +3424,7 @@ class App:
         dias = self._dias_auto()
         if not dias:
             return None
-        ahora = ahora or datetime.now()
+        ahora = ahora or _ahora()
         for salto in range(8):
             dia = ahora.date() + timedelta(days=salto)
             if dia.weekday() not in dias:
@@ -1805,11 +3452,16 @@ class App:
                 "pick."
             )
             return
-        proxima = self._proxima_auto()
-        if proxima is None:
-            texto = "Choose at least one day."
+        if self._auto_pendiente_hoy():
+            texto = "Auto post: waiting to post today"
         else:
-            texto = "Next auto post: " + proxima.strftime("%a %d %b, %H:%M")
+            proxima = self._proxima_auto()
+            if proxima is None:
+                texto = "Choose at least one day."
+            else:
+                texto = (
+                    "Next auto post: " + proxima.strftime("%a %d %b, %H:%M")
+                )
         self.etiqueta_auto.configure(text=texto)
 
     def _revisar_auto(self):
@@ -1824,29 +3476,26 @@ class App:
 
     def _auto_intentar(self, ahora=None):
         """Publica una foto si hoy toca y ya llego la hora."""
-        if not self.var_auto.get() or self.ocupado or self.cliente is None:
+        if not self.var_auto.get() or self.ocupado:
             return
         if self._ventana_revision is not None:
             return
-        dias = self._dias_auto()
-        ahora = ahora or datetime.now()
-        if ahora.weekday() not in dias:
+        ahora = ahora or _ahora()
+        if not self._auto_pendiente_hoy(ahora):
             return
         fecha = ahora.strftime("%Y-%m-%d")
-        if self._auto_hecho == fecha:
+        if self.cliente is None:
+            self._auto_recuperar_sesion(ahora)
             return
-        momento = self._momento_auto(ahora.date())
-        if ahora < momento:
+        if self._auto_reintento and ahora < self._auto_reintento:
+            # Fallo de hoy: espera antes de volver a intentarlo solo.
             return
-        if ahora >= momento + timedelta(minutes=60):
-            # La hora de hoy ya paso: no se publica a deshoras.
-            self._auto_cerrar_dia(fecha)
-            return
-        if self.var_firma.get() and not self.entrada_firma.get().strip():
-            self.escribir(
-                "Auto post: the signature is on but its text is empty."
+        if (self.var_firma.get() and not self.entrada_firma.get().strip()
+                and not self._logo_firma()):
+            self._auto_avisar(
+                "firma",
+                "Auto post: the signature is on but its text and logo are empty.",
             )
-            self._auto_cerrar_dia(fecha)
             return
         carpeta = self.var_carpeta.get()
         if not carpeta or not Path(carpeta).is_dir():
@@ -1859,19 +3508,46 @@ class App:
                 "Auto post: there is no new photo in the watched folder.",
             )
             return
-        self._auto_cerrar_dia(fecha)
+        self._auto_intento = (fecha, ruta)
         self._auto_publicar(ruta)
+
+    def _auto_recuperar_sesion(self, ahora):
+        """Prueba la sesion guardada en segundo plano si fallo la red."""
+        if not SESSION_FILE.exists() or self._auto_conectando:
+            return
+        if (self._auto_conexion_espera
+                and ahora < self._auto_conexion_espera):
+            return
+        self._auto_conectando = True
+        self._auto_conexion_espera = ahora + timedelta(
+            minutes=AUTO_ESPERA_FALLO
+        )
+
+        def tarea():
+            try:
+                self._tarea_conectar("", "", "")
+            except Exception as error:  # noqa: BLE001 - se reintenta
+                if isinstance(error, ERRORES_RED + _ERROR_CONEXION_IG):
+                    texto = (
+                        "Auto post: no internet to check the saved session. "
+                        "It will try again later today."
+                    )
+                else:
+                    texto = (
+                        "Auto post: the saved session is not ready. "
+                        + mensaje_claro(error)
+                    )
+                self.cola.put(("auto_conexion", texto))
+            finally:
+                self._auto_conectando = False
+
+        threading.Thread(target=tarea, daemon=True).start()
 
     def _auto_avisar(self, clave, texto):
         """Anota un aviso del auto post una sola vez por clave."""
         if self._auto_aviso != clave:
             self._auto_aviso = clave
             self.escribir(texto)
-
-    def _auto_cerrar_dia(self, fecha):
-        """Marca el dia como hecho, para no publicar dos veces."""
-        self._auto_hecho = fecha
-        self._guardar_ajustes()
 
     def _proxima_foto_auto(self, carpeta):
         """La primera foto de la carpeta que todavia no se publico."""
@@ -1921,6 +3597,7 @@ class App:
         self.estado("Auto post: publishing...", "#555")
         self._auto_fallido = ""
         self._motivo_auto = ""
+        self._auto_reintento = None
         self._actualizar_barra_fallos()
         self._enviar(
             destino, [ruta], texto, borde, firma, self._posicion(),
@@ -1933,6 +3610,29 @@ class App:
         self._guardar_ajustes()
         if not self.var_tray.get():
             self._detener_tray()
+
+    def _cambiar_inicio(self):
+        """Pone o quita SnaplyAI del arranque de Windows."""
+        activo = self.var_inicio.get()
+        if not poner_inicio_windows(activo):
+            self.var_inicio.set(not activo)
+            self.escribir(
+                "SnaplyAI could not change the Windows startup option."
+            )
+            self.estado(
+                "The Windows startup option could not be changed.", "#a33"
+            )
+            return
+        if activo:
+            self.escribir(
+                "SnaplyAI will start with Windows, minimized to the tray."
+            )
+            self.estado(
+                "SnaplyAI will start with Windows in the tray.", "#2a7"
+            )
+        else:
+            self.escribir("SnaplyAI will not start with Windows.")
+            self.estado("SnaplyAI will not start with Windows.", "#2a7")
 
     def _imagen_tray(self):
         """El icono de la app para la bandeja, en cuadrado y transparente."""
@@ -2048,21 +3748,115 @@ class App:
             libre = not self.ocupado and self.ultimo_post is not None
             self.boton_borrar.configure(state="normal" if libre else "disabled")
 
-    def _campo_de_texto(self):
-        """True si el foco está en una caja donde se escribe."""
+    def _foco_actual(self, evento=None):
+        """El control con el foco en la ventana del evento, o None."""
         try:
-            foco = self.raiz.focus_get()
+            if evento is not None and evento.widget is not None:
+                return evento.widget.winfo_toplevel().focus_get()
+            return self.raiz.focus_get()
         except (KeyError, tk.TclError):
-            return False
+            return None
+
+    def _campo_de_texto(self, evento=None):
+        """True si el foco está en una caja donde se escribe."""
+        foco = self._foco_actual(evento)
         return isinstance(
             foco, (tk.Text, tk.Entry, ttk.Entry, ttk.Spinbox, ttk.Combobox)
         )
 
-    def _atajo_quitar(self, _evento=None):
-        if self._campo_de_texto():
+    def _campo_con_flechas(self, evento=None):
+        """True si el foco usa las flechas para su propio valor."""
+        foco = self._foco_actual(evento)
+        return isinstance(
+            foco,
+            (tk.Scale, ttk.Scale, tk.Text, tk.Entry, ttk.Entry,
+             tk.Spinbox, ttk.Spinbox, ttk.Combobox, tk.Listbox),
+        )
+
+    def _atajo_quitar(self, evento=None):
+        if self._campo_de_texto(evento):
             return None
         self.quitar_foto()
         return "break"
+
+    def _atajos_edicion(self, ventana):
+        """Atajos de teclado para editar, en la ventana principal o grande."""
+        ventana.bind("<Control-z>", self._atajo_deshacer)
+        ventana.bind("<Control-y>", self._atajo_rehacer)
+        ventana.bind("<Left>", self._atajo_foto_anterior)
+        ventana.bind("<Right>", self._atajo_foto_siguiente)
+        for tecla in ("<KeyPress-b>", "<KeyPress-B>"):
+            ventana.bind(tecla, self._atajo_apretar_antes)
+        for tecla in ("<KeyRelease-b>", "<KeyRelease-B>"):
+            ventana.bind(tecla, self._atajo_soltar_antes)
+        ventana.bind("<FocusOut>", self._soltar_antes)
+
+    def _atajo_deshacer(self, evento=None):
+        """Ctrl+Z: deshace el último cambio."""
+        if self._campo_de_texto(evento):
+            return None
+        self.deshacer_foto()
+        return "break"
+
+    def _atajo_rehacer(self, evento=None):
+        """Ctrl+Y: rehace el último cambio deshecho."""
+        if self._campo_de_texto(evento):
+            return None
+        self.rehacer_foto()
+        return "break"
+
+    def _atajo_foto_anterior(self, evento=None):
+        """Flecha izquierda: muestra la foto anterior de la lista."""
+        if self._campo_con_flechas(evento):
+            return None
+        self._cambiar_foto(-1)
+        return "break"
+
+    def _atajo_foto_siguiente(self, evento=None):
+        """Flecha derecha: muestra la foto siguiente de la lista."""
+        if self._campo_con_flechas(evento):
+            return None
+        self._cambiar_foto(1)
+        return "break"
+
+    def _atajo_apretar_antes(self, evento=None):
+        """Tecla B mantenida: muestra la foto original."""
+        if self._campo_de_texto(evento):
+            return None
+        if self._mirando_antes:
+            return "break"
+        self._apretar_antes()
+        return "break"
+
+    def _atajo_soltar_antes(self, _evento=None):
+        """Al soltar la tecla B, vuelve la foto editada."""
+        if self._mirando_antes:
+            self._soltar_antes()
+        return None
+
+    def _cambiar_foto(self, salto):
+        """Muestra la foto anterior o siguiente de la lista."""
+        if not self.fotos:
+            return
+        seleccion = self._indices_lista()
+        if not seleccion:
+            indice = 0 if salto >= 0 else len(self.fotos) - 1
+        else:
+            indice = self._indice_vista()
+            if indice is None:
+                indice = seleccion[0]
+            nuevo = indice + int(salto)
+            if nuevo < 0 or nuevo >= len(self.fotos):
+                return
+            indice = nuevo
+        ruta = self.fotos[indice]
+        self._fila_vista = indice
+        self.lista.selection_set(())
+        self.lista.selection_set(ruta)
+        self.lista.see(ruta)
+        self.lista.focus(ruta)
+        self._pintar_fallos()
+        self._mostrar_vista()
 
     def estado(self, texto, color="#333"):
         tonos = {
@@ -2102,6 +3896,12 @@ class App:
         except (OSError, ValueError):
             return
         self._cargando_ajustes = True
+        self.estilo_defecto = str(ajustes.get("estilo_defecto", "") or "")
+        try:
+            calidad = int(ajustes.get("export_calidad", 92))
+        except (TypeError, ValueError):
+            calidad = 92
+        self.export_calidad = max(50, min(100, calidad))
         self.var_borde.set(bool(ajustes.get("borde_blanco", True)))
         self.var_firma.set(bool(ajustes.get("firma_activa", False)))
         posicion = str(ajustes.get("posicion", "Bottom right"))
@@ -2192,12 +3992,32 @@ class App:
         for indice, clave in enumerate(DIAS_AUTO):
             self.var_auto_dias[clave].set(indice in elegidos)
         self._auto_hecho = str(ajustes.get("auto_hecho", ""))
+        self._copia_auto = str(ajustes.get("copia_auto", "") or "")
         self.var_tray.set(bool(ajustes.get("tray", False)))
         self._auto_fallido = str(ajustes.get("auto_fallido", "") or "")
         self._motivo_auto = str(ajustes.get("motivo_auto", "") or "")
         if self._auto_fallido and not Path(self._auto_fallido).is_file():
             self._auto_fallido = ""
             self._motivo_auto = ""
+        self._auto_avisado = self._auto_fallido
+        color = str(ajustes.get("borde_color", "#ffffff") or "#ffffff")
+        try:
+            ImageColor.getrgb(color)
+        except (ValueError, AttributeError, TypeError):
+            color = "#ffffff"
+        self._borde_hex = color
+        self.var_borde_color.set("")
+        self.var_borde_color.set(self._nombre_color_borde())
+        self.var_borde_grosor.set(float(
+            _numero_ajuste(ajustes.get("borde_grosor", 0), 0, 100)
+        ))
+        self.var_polaroid.set(bool(ajustes.get("polaroid", False)))
+        fondo = str(ajustes.get("fondo", FONDOS_FOTO[0]))
+        if fondo in FONDOS_FOTO:
+            self.var_fondo.set(fondo)
+        self.var_firma_logo.set(bool(ajustes.get("firma_logo_activo", False)))
+        self.ruta_logo_firma = str(ajustes.get("firma_logo", "") or "")
+        self._actualizar_etiqueta_logo()
         self._cargando_ajustes = False
         self._actualizar_destino()
         self._actualizar_etiqueta_auto()
@@ -2287,6 +4107,14 @@ class App:
             "posicion": self.var_posicion.get(),
             "firma_letra": self.var_letra.get(),
             "firma_opacidad": round(self._estilo_firma()["opacidad"], 2),
+            "firma_logo_activo": self.var_firma_logo.get(),
+            "firma_logo": self.ruta_logo_firma,
+            "borde_color": self._color_borde(),
+            "borde_grosor": self._grosor_marco(),
+            "polaroid": self.var_polaroid.get(),
+            "fondo": self.var_fondo.get(),
+            "estilo_defecto": self.estilo_defecto,
+            "export_calidad": self.export_calidad,
             "pausa_minutos": self._minutos_pausa(),
             "pausa_unidad": self.var_pausa_unidad.get(),
             "pausa_hora": self._hora_pausa(),
@@ -2312,6 +4140,7 @@ class App:
             ],
             "auto_hecho": self._auto_hecho,
             "auto_fallido": self._auto_fallido,
+            "copia_auto": self._copia_auto,
             "motivo_auto": self._motivo_auto,
             "tray": self.var_tray.get(),
             "ventana": self._ventana_actual(),
@@ -2331,10 +4160,7 @@ class App:
             "texto": self._texto_del_post(),
             "fotos": list(self.fotos),
             "textos_fotos": dict(self.textos_fotos),
-            "transformaciones": {
-                ruta: dict(datos)
-                for ruta, datos in self.transformaciones.items()
-            },
+            "transformaciones": copy.deepcopy(self.transformaciones),
         }
         try:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -2364,10 +4190,7 @@ class App:
             for ruta in self.fotos:
                 datos = giros.get(ruta)
                 if isinstance(datos, dict):
-                    self.transformaciones[ruta] = {
-                        "giro": int(datos.get("giro", 0)) % 360,
-                        "voltear": bool(datos.get("voltear", False)),
-                    }
+                    self.transformaciones[ruta] = normalizar_edicion(datos)
         texto = str(borrador.get("texto", "")).strip()
         if texto:
             self._poner_texto(texto)
@@ -2460,7 +4283,8 @@ class App:
         self._auto_ia_cola.put(None)
         for identificador in (getattr(self, "_id_cola", None),
                               getattr(self, "_id_carpeta", None),
-                              getattr(self, "_id_auto", None)):
+                              getattr(self, "_id_auto", None),
+                              getattr(self, "_id_copia", None)):
             if identificador:
                 try:
                     self.raiz.after_cancel(identificador)
@@ -2480,7 +4304,100 @@ class App:
             "tamano": TAMANOS_FIRMA.get(self.var_tamano.get(), 1.0),
             "opacidad": min(max(opacidad, 0.2), 1.0),
             "letra": self.var_letra.get(),
+            "logo": self._logo_firma(),
         }
+
+    def _logo_firma(self):
+        """La ruta del logo si está activado y el archivo existe; si no, ""."""
+        if not self.var_firma_logo.get():
+            return ""
+        ruta = str(getattr(self, "ruta_logo_firma", "") or "")
+        return ruta if ruta and Path(ruta).is_file() else ""
+
+    def _actualizar_etiqueta_logo(self):
+        """Muestra el nombre de la imagen elegida, o "No image"."""
+        if not hasattr(self, "etiqueta_logo"):
+            return
+        ruta = str(getattr(self, "ruta_logo_firma", "") or "")
+        self.etiqueta_logo.configure(
+            text=Path(ruta).name if ruta and Path(ruta).is_file() else "No image"
+        )
+
+    def elegir_logo(self):
+        """Elige tu propia imagen para usarla como firma en la foto."""
+        ruta = filedialog.askopenfilename(
+            parent=self.raiz,
+            title="Choose your signature image",
+            filetypes=[
+                ("Images", "*.png *.jpg *.jpeg *.webp *.bmp"),
+                ("All files", "*.*"),
+            ],
+        )
+        if not ruta:
+            return
+        self._antes_de_editar(None)
+        self.ruta_logo_firma = ruta
+        self.var_firma.set(True)
+        self.var_firma_logo.set(True)
+        self._actualizar_etiqueta_logo()
+        self._cerrar_historial(None)
+        self._guardar_ajustes()
+        self._mostrar_vista()
+        self.escribir(f"Signature image: {Path(ruta).name}.")
+
+    def _color_borde(self):
+        """Color hex del borde: el de la lista o el elegido a mano."""
+        nombre = self.var_borde_color.get()
+        if nombre in COLORES_BORDE:
+            return COLORES_BORDE[nombre]
+        return getattr(self, "_borde_hex", "#ffffff") or "#ffffff"
+
+    def _nombre_color_borde(self):
+        """Nombre de la lista que corresponde al color actual, o su hex."""
+        actual = self._color_borde().lower()
+        for nombre, valor in COLORES_BORDE.items():
+            if valor.lower() == actual:
+                return nombre
+        return actual
+
+    def _elegir_color_borde(self, _evento=None):
+        """Toma el color del borde de la lista, o lo pide al selector."""
+        nombre = self.var_borde_color.get()
+        if nombre == "Custom…":
+            elegido = colorchooser.askcolor(
+                color=self._color_borde(), title="Border colour"
+            )
+            if elegido and elegido[1]:
+                self._borde_hex = elegido[1].lower()
+                self.var_borde_color.set(self._borde_hex)
+            else:
+                self.var_borde_color.set(self._nombre_color_borde())
+        elif nombre in COLORES_BORDE:
+            self._borde_hex = COLORES_BORDE[nombre]
+        self._anotar_look()
+        self._guardar_ajustes()
+        self._mostrar_vista()
+
+    def _grosor_marco(self):
+        """Grosor del marco, de 0 a 100."""
+        try:
+            valor = float(self.var_borde_grosor.get())
+        except (tk.TclError, ValueError):
+            valor = 0.0
+        return min(max(int(round(valor)), 0), 100)
+
+    def _cambiar_marco(self, _valor=None):
+        """Muestra el grosor del marco y refresca la vista previa."""
+        if not hasattr(self, "etiqueta_marco"):
+            return
+        self.etiqueta_marco.configure(text=f"{self._grosor_marco()}%")
+        if self._actualizando_controles or getattr(self, "_cargando_ajustes", False):
+            return
+        if (self._look_antes is None and not self._restaurando_historial
+                and not self._sin_historial and self.historial_pos >= 0):
+            self._anotar_look()
+            self._guardar_ajustes()
+        self._programar_vista()
 
     def _cambiar_opacidad(self, _valor=None):
         try:
@@ -2488,6 +4405,54 @@ class App:
         except (tk.TclError, ValueError):
             opacidad = 0.85
         self.etiqueta_opacidad.configure(text=f"{int(round(opacidad * 100))}%")
+
+    def _cambiar_marco_usuario(self, *_args):
+        """Un control del marco o de la firma cambió: anota, guarda y pinta."""
+        if (getattr(self, "_cargando_ajustes", False)
+                or self._actualizando_controles
+                or self._restaurando_historial):
+            return
+        if not self._sin_historial and self._look_antes is None:
+            self._anotar_look()
+            if self.historial_pos >= 0:
+                self._guardar_ajustes()
+        self._mostrar_vista()
+
+    def _cambiar_opacidad_usuario(self, *_args):
+        """La opacidad cambió con el teclado o en un deslizador."""
+        if (getattr(self, "_cargando_ajustes", False)
+                or self._restaurando_historial or self._sin_historial):
+            return
+        if self._look_antes is not None:
+            return
+        self._anotar_look()
+        self._guardar_ajustes()
+
+    def _empezar_marco(self, _evento=None):
+        """Antes de mover el marco o la opacidad: guarda el estado."""
+        if (getattr(self, "_cargando_ajustes", False)
+                or self._restaurando_historial or self._sin_historial):
+            return
+        self._antes_de_editar(None)
+
+    def _terminar_marco(self, _evento=None):
+        """Al soltar el marco o la opacidad: anota el cambio y guarda."""
+        self._cerrar_historial(None)
+        self._guardar_ajustes()
+        self._mostrar_vista()
+
+    def _escribir_firma(self, _evento=None):
+        """Mientras se escribe la firma: pinta y anota un solo paso."""
+        self._mostrar_vista()
+        if (getattr(self, "_cargando_ajustes", False)
+                or self._restaurando_historial or self._sin_historial):
+            return
+        if self._anotar_look(fusionar="firma"):
+            self._guardar_ajustes()
+
+    def _soltar_firma(self, _evento=None):
+        """Al salir de la firma, la próxima escritura abre un paso nuevo."""
+        self._historial_fusion = None
 
     def _actualizar_destino(self):
         if not hasattr(self, "spin_pausa"):
@@ -2934,7 +4899,7 @@ class App:
         """La foto elegida en la lista, o la primera, o ""."""
         if not self.fotos:
             return ""
-        seleccion = self.lista.curselection()
+        seleccion = self._indices_lista()
         return self.fotos[seleccion[0]] if seleccion else self.fotos[0]
 
     def abrir_caption(self):
@@ -3158,6 +5123,7 @@ class App:
             self.boton_conectar.configure(state="disabled")
             self.boton_publicar.configure(state="disabled")
             self.boton_detener.configure(state="disabled")
+            self.boton_exportar.configure(state="disabled")
             self.progreso.configure(mode="indeterminate")
             self.progreso.start(12)
             if mensaje:
@@ -3167,6 +5133,7 @@ class App:
             self.progreso.configure(mode="determinate", value=0)
             self.boton_detener.configure(state="disabled")
             self.boton_conectar.configure(state="normal")
+            self.boton_exportar.configure(state="normal")
             conectado = self.cliente is not None
             self.boton_publicar.configure(state="normal" if conectado else "disabled")
         self._mostrar_posts()
@@ -3198,6 +5165,35 @@ class App:
         self.cola.put((tipo, dato))
 
     # ----------------------------------------------------------------- fotos
+    def _miniatura_de(self, ruta):
+        """Miniatura de la foto para la lista, guardada para que no se borre."""
+        if ruta not in self._miniaturas:
+            imagen = miniatura_foto(ruta)
+            self._miniaturas[ruta] = (
+                ImageTk.PhotoImage(imagen) if imagen is not None else None
+            )
+        return self._miniaturas[ruta]
+
+    def _insertar_fila(self, ruta):
+        """Agrega una fila a la lista de fotos, con su miniatura."""
+        self.lista.insert(
+            "", "end", iid=ruta, text=Path(ruta).name,
+            image=self._miniatura_de(ruta) or "",
+        )
+
+    def _indices_lista(self):
+        """Indices de las fotos marcadas en la lista, en orden."""
+        marcadas = set(self.lista.selection())
+        return [
+            indice for indice, ruta in enumerate(self.fotos)
+            if ruta in marcadas
+        ]
+
+    def _al_seleccionar_lista(self, _evento=None):
+        """Actualiza el preview y las marcas de fallo al marcar filas."""
+        self._pintar_fallos()
+        self._mostrar_vista()
+
     def _permitir_soltar(self, widget):
         """Acepta fotos arrastradas desde el Explorador de Windows."""
         if DND_FILES is None:
@@ -3318,6 +5314,7 @@ class App:
         repetidas = 0
         rechazo = ""
         self.rechazadas = 0
+        inicio = len(self.fotos)
         for ruta in rutas:
             texto = str(ruta)
             if Path(texto).suffix.lower() in NO_SOPORTADAS:
@@ -3348,11 +5345,13 @@ class App:
                 primera = texto
             self.fallidas.discard(clave)
             self.fotos.append(texto)
-            self.lista.insert("end", Path(texto).name)
+            self._insertar_fila(texto)
             nuevas += 1
         if nuevas:
-            self.lista.selection_clear(0, "end")
-            self.lista.selection_set("end")
+            self._aplicar_estilo_nuevas(self.fotos[inicio:])
+            self.lista.selection_set(())
+            self.lista.selection_set(self.fotos[-1])
+            self.lista.see(self.fotos[-1])
             self._mostrar_vista()
             if fijar_carpeta:
                 self._fijar_carpeta(str(Path(primera).parent))
@@ -3420,6 +5419,106 @@ class App:
                 )
                 self.estado(f"{nuevas} photo(s) added from another copy.", "#2a7")
 
+    def _empezar_copia(self, para_actualizar=None, ahora=None):
+        """Manda la copia automatica de datos a un hilo."""
+        if self._copia_haciendo:
+            return False
+        ahora = ahora or _ahora()
+        self._copia_haciendo = True
+        threading.Thread(
+            target=self._copiar_en_hilo,
+            args=(ahora, str(para_actualizar or "")),
+            daemon=True,
+        ).start()
+        return True
+
+    def _copiar_en_hilo(self, ahora, actualizar=""):
+        """Hace la copia en un hilo, sin tocar la interfaz, y avisa por la cola."""
+        dato = {
+            "fecha": ahora.strftime("%Y-%m-%d"),
+            "destino": "",
+            "error": "",
+            "actualizar": bool(actualizar),
+            "ruta": actualizar,
+        }
+        try:
+            dato["destino"] = str(hacer_copia_automatica(ahora))
+        except Exception as error:  # noqa: BLE001 - se avisa por la cola
+            dato["error"] = mensaje_claro(error)
+        self.cola.put(("copia", dato))
+
+    def _copia_semanal(self, ahora=None):
+        """Manda la copia semanal de datos si pasaron 7 dias o mas."""
+        if self._copia_haciendo or self._copia_pendiente:
+            return False
+        ahora = ahora or _ahora()
+        if self._copia_auto:
+            try:
+                ultima = datetime.strptime(self._copia_auto, "%Y-%m-%d")
+            except ValueError:
+                ultima = None
+            if (ultima is not None
+                    and (ahora.date() - ultima.date()).days
+                    < COPIA_SEMANAL_DIAS):
+                return False
+        return self._empezar_copia(ahora=ahora)
+
+    def _revisar_copia_automatica(self):
+        """Cada unas horas mira si toca la copia semanal de datos."""
+        try:
+            self._copia_semanal()
+        except Exception as error:  # noqa: BLE001 - no corta el reloj
+            self.escribir(f"Automatic backup: {mensaje_claro(error)}")
+        finally:
+            self._id_copia = self.raiz.after(
+                COPIA_REVISION_MS, self._revisar_copia_automatica
+            )
+
+    def _atender_copia(self, dato):
+        """Atiende en la ventana el resultado de la copia automatica."""
+        self._copia_haciendo = False
+        error = str(dato.get("error") or "")
+        destino = str(dato.get("destino") or "")
+        actualizar = bool(dato.get("actualizar"))
+        ruta = str(dato.get("ruta") or "")
+        if not error:
+            self._copia_auto = str(dato.get("fecha") or "") or (
+                _ahora().strftime("%Y-%m-%d")
+            )
+            self._guardar_ajustes()
+            self.escribir(f"Automatic backup saved: {destino}")
+        elif not actualizar:
+            self.escribir(f"Automatic backup: {error}")
+        if self._copia_pendiente is not None:
+            pendiente = self._copia_pendiente
+            self._copia_pendiente = None
+            self._empezar_copia(para_actualizar=pendiente)
+            return
+        if not actualizar:
+            return
+        self._actualizando = False
+        try:
+            self.boton_actualizar.configure(
+                state="normal", text=f"Update to {self._version_nueva}"
+            )
+        except (tk.TclError, AttributeError):
+            pass
+        if error:
+            self.estado("The update could not be installed.", "#a33")
+            self.escribir(
+                f"Could not make the backup before the update: {error}"
+            )
+            messagebox.showerror(
+                "Update",
+                "SnaplyAI could not make a backup of the datos folder, so "
+                "the update was not installed.\n\n"
+                f"{error}",
+                parent=self.raiz,
+            )
+            return
+        if ruta:
+            self._lanzar_instalador(Path(ruta))
+
     def copiar_seguridad(self):
         """Guarda la carpeta datos en un archivo .zip."""
         destino = filedialog.asksaveasfilename(
@@ -3427,35 +5526,137 @@ class App:
             defaultextension=".zip",
             initialfile="instagram-datos.zip",
             filetypes=[("Zip", "*.zip")],
+            parent=self.raiz,
         )
         if not destino:
             return
         try:
-            with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as copia:
-                destino_ruta = Path(destino).resolve()
-                for ruta in sorted(DATA_DIR.rglob("*")):
-                    if ruta.is_file() and ruta.resolve() != destino_ruta:
-                        copia.write(ruta, ruta.relative_to(DATA_DIR))
+            nombres = copiar_datos(destino)
+            verificar_copia(destino, nombres)
         except (OSError, zipfile.BadZipFile) as error:
             self.escribir(f"The backup could not be saved: {error}")
             self.estado("The backup could not be saved.", "#a33")
+            messagebox.showerror(
+                "Save a backup",
+                f"The backup could not be saved.\n\n{error}",
+                parent=self.raiz,
+            )
             return
-        self.escribir(f"Backup saved: {destino}")
-        self.estado("Backup saved.", "#2a7")
+        self.escribir(
+            f"Backup saved: {destino}. Keep the file private: it contains "
+            "your session and your password."
+        )
+        self.estado("Backup saved. Keep the file private.", "#2a7")
 
     def restaurar_copia(self):
-        """Devuelve la carpeta datos desde un archivo .zip."""
+        """Muestra las copias automaticas y deja restaurar una o un archivo."""
+        ventana = tk.Toplevel(self.raiz)
+        ventana.title("Restore a backup")
+        ventana.configure(bg=FONDO)
+        ventana.transient(self.raiz)
+        ventana.resizable(False, False)
+        marco = tk.Frame(ventana, bg=TARJETA, padx=20, pady=16)
+        marco.pack(padx=14, pady=14)
+        tk.Label(
+            marco, text="Restore a backup", bg=TARJETA, fg=TEXTO,
+            font=(FUENTE, 12, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            marco,
+            text=(
+                "SnaplyAI saves a backup of the current datos folder before "
+                "it restores. Backups contain your session: keep them "
+                "private."
+            ),
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 9),
+            justify="left", wraplength=430,
+        ).pack(anchor="w", pady=(4, 10))
+        copias = copias_automaticas()
+        if copias:
+            tk.Label(
+                marco, text="Automatic backups (newest first):", bg=TARJETA,
+                fg=TEXTO, font=(FUENTE, 9, "bold"),
+            ).pack(anchor="w")
+            for ruta, fecha, tamano in copias:
+                fila = tk.Frame(marco, bg=TARJETA)
+                fila.pack(fill="x", pady=3)
+                tk.Label(
+                    fila,
+                    text=f"{fecha}   {tamano_texto(tamano)}",
+                    bg=TARJETA, fg=TEXTO, font=(FUENTE, 9),
+                ).pack(side="left")
+                ttk.Button(
+                    fila, text="Restore", style="Acento.TButton",
+                    command=lambda r=ruta: self._restaurar_elegida(r, ventana),
+                ).pack(side="right")
+        else:
+            tk.Label(
+                marco, text="There are no automatic backups yet.",
+                bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 9),
+            ).pack(anchor="w", pady=(0, 8))
+        botones = tk.Frame(marco, bg=TARJETA)
+        botones.pack(fill="x", pady=(12, 0))
+        ttk.Button(
+            botones, text="Choose a .zip file...",
+            command=lambda: self._restaurar_archivo(ventana),
+        ).pack(side="left")
+        ttk.Button(
+            botones, text="Cancel", command=ventana.destroy
+        ).pack(side="right")
+        ventana.protocol("WM_DELETE_WINDOW", ventana.destroy)
+        barra_titulo_oscuro(ventana)
+        try:
+            ventana.grab_set()
+        except tk.TclError:
+            pass
+        self.raiz.wait_window(ventana)
+
+    def _restaurar_archivo(self, ventana=None):
+        """Deja elegir cualquier .zip y lo restaura."""
         origen = filedialog.askopenfilename(
-            title="Choose a backup", filetypes=[("Zip", "*.zip")]
+            title="Choose a backup", filetypes=[("Zip", "*.zip")],
+            parent=self.raiz,
         )
         if not origen:
             return
+        self._restaurar_elegida(origen, ventana)
+
+    def _restaurar_elegida(self, origen, ventana=None):
+        """Pide confirmacion y restaura el .zip elegido."""
         if not messagebox.askyesno(
             "Restore a backup",
-            "This replaces the saved user, the session, the hashtag list and "
-            "the history of posted photos. Continue?",
+            f"Restore {Path(origen).name}?\n\nSnaplyAI first saves a backup "
+            "of the current datos folder in copias. The restore replaces "
+            "the saved user, the session, the hashtag list and the history "
+            "of posted photos. Continue?",
+            parent=self.raiz,
         ):
             return
+        if ventana is not None:
+            try:
+                ventana.destroy()
+            except tk.TclError:
+                pass
+        self._restaurar_desde(origen)
+
+    def _restaurar_desde(self, origen):
+        """Copia los datos actuales y restaura el .zip elegido."""
+        try:
+            previa = hacer_copia_automatica(_ahora())
+        except Exception as error:  # noqa: BLE001 - sin copia no se restaura
+            self.escribir(
+                f"The backup before the restore could not be saved: {error}"
+            )
+            self.estado("Nothing was restored.", "#a33")
+            messagebox.showerror(
+                "Restore a backup",
+                "SnaplyAI could not save a backup of the current datos "
+                "folder, so nothing was restored.\n\n"
+                f"{error}",
+                parent=self.raiz,
+            )
+            return False
+        self.escribir(f"Backup saved before restoring: {previa}")
         try:
             with zipfile.ZipFile(origen) as copia:
                 nombres = [
@@ -3465,16 +5666,25 @@ class App:
                 ]
                 if not nombres:
                     raise zipfile.BadZipFile("the file has no data")
+                roto = copia.testzip()
+                if roto is not None:
+                    raise zipfile.BadZipFile(f"damaged file: {roto}")
                 DATA_DIR.mkdir(parents=True, exist_ok=True)
                 copia.extractall(DATA_DIR, members=nombres)
         except (OSError, zipfile.BadZipFile) as error:
             self.escribir(f"The backup could not be opened: {error}")
             self.estado("The backup could not be opened.", "#a33")
-            return
+            messagebox.showerror(
+                "Restore a backup",
+                f"The backup could not be opened.\n\n{error}",
+                parent=self.raiz,
+            )
+            return False
         self.escribir(
             "Backup restored. Close the app and open it again to use it."
         )
         self.estado("Backup restored. Close and open the app.", "#2a7")
+        return True
 
     def _revisar_carpeta(self):
         if self.var_vigilar.get() and self.var_carpeta.get():
@@ -3505,15 +5715,17 @@ class App:
 
     def quitar_foto(self):
         """Quita de la lista las fotos marcadas, una o varias."""
-        seleccion = sorted(self.lista.curselection(), reverse=True)
+        seleccion = sorted(self._indices_lista(), reverse=True)
         if not seleccion:
             return
         for indice in seleccion:
             ruta = self.fotos[indice]
             self.ignoradas.add(self._clave_ruta(ruta))
-            self.lista.delete(indice)
+            self.lista.delete(ruta)
+            self._miniaturas.pop(ruta, None)
             del self.fotos[indice]
             borrar_convertida(ruta)
+        self._fila_vista = None
         self.escribir(f"{len(seleccion)} photo(s) removed from the list.")
         self._mostrar_vista()
 
@@ -3522,12 +5734,16 @@ class App:
             self.ignoradas.add(self._clave_ruta(ruta))
             borrar_convertida(ruta)
         self.fotos.clear()
-        self.lista.delete(0, "end")
+        self._miniaturas.clear()
+        hijos = self.lista.get_children()
+        if hijos:
+            self.lista.delete(*hijos)
+        self._fila_vista = None
         self._mostrar_vista()
 
     def _mover_foto(self, salto):
         """Mueve la foto elegida una posicion arriba o abajo."""
-        seleccion = self.lista.curselection()
+        seleccion = self._indices_lista()
         if not seleccion:
             return
         indice = seleccion[0]
@@ -3535,12 +5751,13 @@ class App:
         if nuevo < 0 or nuevo >= len(self.fotos):
             return
         self.fotos[indice], self.fotos[nuevo] = self.fotos[nuevo], self.fotos[indice]
-        nombre = self.lista.get(indice)
-        self.lista.delete(indice)
-        self.lista.insert(nuevo, nombre)
-        self.lista.selection_clear(0, "end")
-        self.lista.selection_set(nuevo)
-        self.lista.see(nuevo)
+        ruta = self.fotos[nuevo]
+        self.lista.move(ruta, "", nuevo)
+        self.lista.selection_set(())
+        self.lista.selection_set(ruta)
+        self.lista.see(ruta)
+        self.lista.focus(ruta)
+        self._fila_vista = None
         self._mostrar_vista()
         self._pintar_fallos()
 
@@ -3621,17 +5838,15 @@ class App:
 
     def _pintar_fallos(self):
         """Pone «(failed)» y color en las filas que fallaron al publicar."""
-        for indice, ruta in enumerate(self.fotos):
+        marcadas = set(self.lista.selection())
+        for ruta in self.fotos:
+            if not self.lista.exists(ruta):
+                continue
             fallo = self._clave_ruta(ruta) in self.fallidas
-            nombre = self.lista.get(indice)
-            limpio = nombre.removeprefix(PREFIJO_FALLO)
-            nuevo = PREFIJO_FALLO + limpio if fallo else limpio
-            if nuevo != nombre:
-                self.lista.delete(indice)
-                self.lista.insert(indice, nuevo)
-            self.lista.itemconfig(
-                indice, foreground=COLOR_FALLO if fallo else TEXTO
-            )
+            nombre = Path(ruta).name
+            texto = PREFIJO_FALLO + nombre if fallo else nombre
+            etiquetas = ("fallo",) if fallo and ruta not in marcadas else ()
+            self.lista.item(ruta, text=texto, tags=etiquetas)
 
     def _marcar_fallidas(self, rutas):
         """Marca en la lista las fotos que fallaron al publicar."""
@@ -3693,9 +5908,17 @@ class App:
         """Anota un fallo: marca en la ventana y avisa en Windows."""
         rutas = [ruta for ruta in (dato.get("rutas") or []) if ruta]
         motivo = str(dato.get("motivo") or "It did not post.")
+        repetido = False
         if dato.get("auto"):
-            self._auto_fallido = rutas[0] if rutas else ""
+            ruta = rutas[0] if rutas else ""
+            repetido = bool(ruta) and self._auto_avisado == ruta
+            self._auto_fallido = ruta
             self._motivo_auto = motivo
+            self._auto_reintento = _ahora() + timedelta(
+                minutes=AUTO_ESPERA_FALLO
+            )
+            if ruta:
+                self._auto_avisado = ruta
         else:
             self._marcar_fallidas(rutas)
             self._motivo_lote = motivo
@@ -3705,6 +5928,9 @@ class App:
             return
         self.escribir(f"FAILED: {texto}")
         self.estado("A post failed. Press «Retry failed» above.", "#a33")
+        if repetido:
+            # Ya se aviso de este auto post: el reintento va sin ruido.
+            return
         self._avisar_fallo(texto)
 
     def _avisar_fallo(self, texto):
@@ -3741,6 +5967,9 @@ class App:
                     parent=self.raiz,
                 )
                 return
+            self._auto_intento = (
+                _ahora().strftime("%Y-%m-%d"), self._auto_fallido
+            )
             self._auto_publicar(self._auto_fallido)
             return
         self.publicar(solo_fallidas=True)
@@ -3749,6 +5978,9 @@ class App:
         """Quita la marca roja de fallos de la ventana."""
         self._auto_fallido = ""
         self._motivo_auto = ""
+        self._auto_avisado = ""
+        self._auto_intento = None
+        self._auto_reintento = None
         self._limpiar_fallidas()
 
     def _marcar_publicadas(self, rutas, codigo):
@@ -3756,20 +5988,33 @@ class App:
         fecha = time.strftime("%Y-%m-%d %H:%M:%S")
         codigo = str(codigo or "").strip() or "-"
         lineas = []
+        dia_auto = False
         for ruta in rutas:
             self.publicadas[self._clave_ruta(ruta)] = codigo
             self.fallidas.discard(self._clave_ruta(ruta))
-            if ruta == self._auto_fallido:
+            if self._auto_intento and ruta == self._auto_intento[1]:
+                # El auto post de hoy salio: el dia queda hecho.
+                self._auto_hecho = self._auto_intento[0]
+                self._auto_intento = None
+                self._auto_reintento = None
+                dia_auto = True
+            if ruta == self._auto_fallido or dia_auto:
                 self._auto_fallido = ""
                 self._motivo_auto = ""
+                self._auto_avisado = ""
             if ruta in self.fotos:
-                indice = self.fotos.index(ruta)
-                self.lista.delete(indice)
-                del self.fotos[indice]
+                self.fotos.remove(ruta)
+                if self.lista.exists(ruta):
+                    self.lista.delete(ruta)
+                self._miniaturas.pop(ruta, None)
             lineas.append(f"{fecha}\t{codigo}\t{ruta}\n")
             self._guardar_huella(ruta)
             borrar_convertida(ruta)
+        self._fila_vista = None
         self._actualizar_barra_fallos()
+        if dia_auto:
+            self._guardar_ajustes()
+            self._actualizar_etiqueta_auto()
         if not lineas:
             return
         self._guardar_huellas()
@@ -3793,14 +6038,16 @@ class App:
 
     def _recordar_fila(self, evento):
         """Guarda la fila del clic, para ver su foto en el preview."""
-        indice = self.lista.nearest(evento.y)
-        if 0 <= indice < len(self.fotos):
-            self._fila_vista = indice
+        iid = self.lista.identify_row(evento.y)
+        try:
+            self._fila_vista = self.fotos.index(iid) if iid else None
+        except ValueError:
+            self._fila_vista = None
         self.raiz.after_idle(self._mostrar_vista)
 
     def _indice_vista(self):
         """La fila de la foto del preview, o None."""
-        seleccion = self.lista.curselection()
+        seleccion = self._indices_lista()
         indice = self._fila_vista if self._fila_vista in seleccion else None
         if indice is None and seleccion:
             indice = seleccion[0]
@@ -3811,12 +6058,8 @@ class App:
         return indice
 
     def _transformacion(self, ruta):
-        """El giro y el espejo que tiene esta foto."""
-        datos = self.transformaciones.get(ruta) or {}
-        return {
-            "giro": int(datos.get("giro", 0)) % 360,
-            "voltear": bool(datos.get("voltear", False)),
-        }
+        """Toda la edición que tiene esta foto (giro, filtro, encuadre, etc.)."""
+        return normalizar_edicion(self.transformaciones.get(ruta))
 
     def gira_la_foto(self):
         """El botón actúa sobre la foto del preview."""
@@ -3831,9 +6074,11 @@ class App:
         ruta = self.gira_la_foto()
         if ruta is None:
             return
+        self._antes_de_editar(ruta)
         estado = self._transformacion(ruta)
         estado["giro"] = (estado["giro"] + int(grados)) % 360
         self.transformaciones[ruta] = estado
+        self._cerrar_historial(ruta)
         self._guardar_borrador()
         self._mostrar_vista()
         self.escribir(f"{Path(ruta).name}: rotated to {estado['giro']}°.")
@@ -3843,9 +6088,11 @@ class App:
         ruta = self.gira_la_foto()
         if ruta is None:
             return
+        self._antes_de_editar(ruta)
         estado = self._transformacion(ruta)
         estado["voltear"] = not estado["voltear"]
         self.transformaciones[ruta] = estado
+        self._cerrar_historial(ruta)
         self._guardar_borrador()
         self._mostrar_vista()
         self.escribir(
@@ -3854,52 +6101,1842 @@ class App:
         )
 
     def enderezar_foto(self):
-        """Quita el giro y el espejo de la foto del preview."""
+        """Quita el giro, el espejo y el filtro de la foto del preview."""
         ruta = self.gira_la_foto()
         if ruta is None:
             return
-        self.transformaciones[ruta] = {"giro": 0, "voltear": False}
+        self._antes_de_editar(ruta)
+        self.transformaciones[ruta] = normalizar_edicion({})
+        self._cerrar_historial(ruta)
         self._guardar_borrador()
         self._mostrar_vista()
         self.escribir(f"{Path(ruta).name}: back to the original.")
 
-    def _mostrar_vista(self, _evento=None):
-        seleccion = self.lista.curselection()
+    def _cambiar_filtro(self, _evento=None):
+        """Pone el filtro creativo elegido a la foto del preview."""
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            self.var_filtro.set("None")
+            return
+        filtro = self.var_filtro.get()
+        if filtro not in FILTROS:
+            filtro = "None"
+        self._antes_de_editar(ruta)
+        estado = self._transformacion(ruta)
+        estado["filtro"] = filtro
+        self.transformaciones[ruta] = estado
+        self._cerrar_historial(ruta)
+        self._guardar_borrador()
+        self._mostrar_vista()
+        if filtro == "None":
+            self.escribir(f"{Path(ruta).name}: no filter.")
+        else:
+            self.escribir(f"{Path(ruta).name}: filter {filtro}.")
+
+    def _apretar_antes(self, _evento=None):
+        """Mientras se mantiene apretado Before / After, muestra la original."""
+        self._mirando_antes = True
+        self._mostrar_vista()
+
+    def _soltar_antes(self, _evento=None):
+        """Al soltar Before / After, vuelve la foto con su filtro."""
+        if self._mirando_antes:
+            self._mirando_antes = False
+            self._mostrar_vista()
+
+    def _parametros_borde(self):
+        """Color, grosor, estilo y fondo del marco (valen para todas las fotos)."""
+        fondo = self.var_fondo.get()
+        if fondo not in FONDOS_FOTO:
+            fondo = FONDOS_FOTO[0]
+        return {
+            "borde_color": self._color_borde(),
+            "borde_grosor": self._grosor_marco(),
+            "polaroid": bool(self.var_polaroid.get()),
+            "fondo": fondo,
+        }
+
+    def _parametros_foto(self, ruta):
+        """Todo lo que necesitan ajustar_imagen y preparar_foto para la foto."""
+        datos = self._transformacion(ruta)
+        datos.update(self._parametros_borde())
+        return datos
+
+    def _ruta_en_vista(self):
+        """La ruta de la foto del preview, o None si no hay ninguna."""
+        indice = self._indice_vista()
+        return self.fotos[indice] if indice is not None else None
+
+    def _look_actual(self):
+        """Todo lo que Deshacer devuelve: cada foto, el marco y la firma."""
+        return {
+            "fotos": list(self.fotos),
+            "transformaciones": copy.deepcopy(self.transformaciones),
+            "marco": self._marco_actual(),
+        }
+
+    def _reiniciar_historial(self):
+        """Empieza el historial con el estado actual, sin pasos que deshacer."""
+        self.historial_pila = [self._look_actual()]
+        self.historial_pos = 0
+        self._look_antes = None
+        self._historial_fusion = None
+        self._actualizar_botones_historial()
+
+    def _anotar_look(self, fusionar=None):
+        """Guarda el estado actual como un paso nuevo, si cambió."""
+        if (self._restaurando_historial or self._sin_historial
+                or self.historial_pos < 0 or not self.historial_pila):
+            return False
+        actual = self._look_actual()
+        pila = self.historial_pila
+        pos = self.historial_pos
+        if pila[pos] == actual:
+            return False
+        if (fusionar is not None and self._historial_fusion == fusionar
+                and pos == len(pila) - 1):
+            pila[pos] = actual
+        else:
+            pila = pila[:pos + 1] + [actual]
+            if len(pila) > HISTORIAL_MAX:
+                pila = pila[-HISTORIAL_MAX:]
+            self.historial_pila = pila
+            self.historial_pos = len(pila) - 1
+            self._historial_fusion = fusionar
+        self._actualizar_botones_historial()
+        return True
+
+    def _antes_de_editar(self, ruta=None):
+        """Guarda el estado de antes del cambio, para Undo."""
+        if self._restaurando_historial or self._sin_historial:
+            return
+        if self._look_antes is None:
+            self._look_antes = self._look_actual()
+        self._actualizar_botones_historial()
+
+    def _cerrar_historial(self, ruta=None):
+        """Anota el estado final del cambio en el historial."""
+        if self._restaurando_historial or self._sin_historial:
+            return
+        antes = self._look_antes
+        self._look_antes = None
+        if antes is None:
+            self._anotar_look()
+            return
+        actual = self._look_actual()
+        if antes == actual:
+            self._actualizar_botones_historial()
+            return
+        if self.historial_pos < 0 or not self.historial_pila:
+            self.historial_pila = [antes, actual]
+            self.historial_pos = 1
+            self._historial_fusion = None
+            self._actualizar_botones_historial()
+            return
+        pila = self.historial_pila[:self.historial_pos + 1]
+        if pila[-1] != antes:
+            pila.append(antes)
+        pila.append(actual)
+        if len(pila) > HISTORIAL_MAX:
+            pila = pila[-HISTORIAL_MAX:]
+        self.historial_pila = pila
+        self.historial_pos = len(pila) - 1
+        self._historial_fusion = None
+        self._actualizar_botones_historial()
+
+    def _actualizar_botones_historial(self):
+        """Prende o apaga Undo y Redo según el historial."""
+        if not hasattr(self, "boton_deshacer"):
+            return
+        deshacer = self.historial_pos > 0
+        rehacer = 0 <= self.historial_pos < len(self.historial_pila) - 1
+        estado_deshacer = "normal" if deshacer else "disabled"
+        estado_rehacer = "normal" if rehacer else "disabled"
+        self.boton_deshacer.configure(state=estado_deshacer)
+        self.boton_rehacer.configure(state=estado_rehacer)
+        botones = getattr(self, "_botones_grande", None)
+        if botones:
+            try:
+                botones["deshacer"].configure(state=estado_deshacer)
+                botones["rehacer"].configure(state=estado_rehacer)
+            except tk.TclError:
+                pass
+
+    def _restaurar_look(self, estado):
+        """Devuelve las fotos, el marco y la firma a un estado del historial."""
+        self._restaurando_historial = True
+        try:
+            previas = set(estado.get("fotos") or [])
+            nuevas = {
+                ruta: copy.deepcopy(datos)
+                for ruta, datos in self.transformaciones.items()
+                if ruta not in previas
+            }
+            self.transformaciones = copy.deepcopy(estado["transformaciones"])
+            self.transformaciones.update(nuevas)
+            self._poner_marco(estado["marco"])
+        finally:
+            self._restaurando_historial = False
+        self._look_antes = None
+        self._historial_fusion = None
+
+    def deshacer_foto(self):
+        """Vuelve al estado anterior: fotos, borde, marco, firma y estilos."""
+        if self._restaurando_historial or self.historial_pos <= 0:
+            return
+        self.historial_pos -= 1
+        self._restaurar_look(self.historial_pila[self.historial_pos])
+        self._guardar_ajustes()
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self._actualizar_botones_historial()
+        self.escribir("Undo: back one step.")
+
+    def rehacer_foto(self):
+        """Adelanta al estado siguiente del historial."""
+        if (self._restaurando_historial
+                or self.historial_pos >= len(self.historial_pila) - 1):
+            return
+        self.historial_pos += 1
+        self._restaurar_look(self.historial_pila[self.historial_pos])
+        self._guardar_ajustes()
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self._actualizar_botones_historial()
+        self.escribir("Redo: forward one step.")
+
+    def _sincronizar_controles(self, ruta):
+        """Pone los controles de edición con los valores de la foto."""
+        datos = self._transformacion(ruta) if ruta else normalizar_edicion({})
+        self._actualizando_controles = True
+        try:
+            self.var_filtro.set(datos["filtro"])
+            self.var_zoom.set(datos["zoom"])
+            self.etiqueta_zoom.configure(text=f"{datos['zoom']:.2f}×")
+            for clave, variable in self.var_ajustes.items():
+                variable.set(datos["ajustes"][clave])
+            for clave, variable in self.var_efectos.items():
+                variable.set(datos["efectos"][clave])
+            for clave, variable in self.var_colores_efecto.items():
+                variable.set(datos[clave])
+            self.var_enderezar.set(datos["enderezar"])
+            self.var_perspectiva.set(datos["perspectiva"])
+            self.var_relacion.set(datos["relacion"])
+            self.var_bokeh.set(datos["bokeh"])
+            self.var_suavizar_piel.set(datos["suavizar_piel"])
+            # Las etiquetas se escriben en todos los paneles abiertos.
+            for panel in self._paneles_vivos():
+                for clave, etiqueta in panel["etiquetas_ajustes"].items():
+                    valor = datos["ajustes"][clave]
+                    etiqueta.configure(text=f"{valor:+d}" if valor else "0")
+                for clave, etiqueta in panel["etiquetas_efectos"].items():
+                    etiqueta.configure(text=str(datos["efectos"][clave]))
+                for clave, boton in panel["botones_colores"].items():
+                    color = datos[clave]
+                    boton.configure(bg=color, activebackground=color)
+                etiquetas = panel["etiquetas"]
+                etiquetas["enderezar"].configure(
+                    text=(
+                        f"{datos['enderezar']:+d}°"
+                        if datos["enderezar"] else "0°"
+                    )
+                )
+                etiquetas["perspectiva"].configure(
+                    text=(
+                        f"{datos['perspectiva']:+d}"
+                        if datos["perspectiva"] else "0"
+                    )
+                )
+                etiquetas["bokeh"].configure(text=str(datos["bokeh"]))
+                etiquetas["piel"].configure(text=str(datos["suavizar_piel"]))
+        finally:
+            self._actualizando_controles = False
+
+    def _programar_vista(self, retraso=50):
+        """Pide una vista previa nueva, juntando varios cambios seguidos."""
+        if getattr(self, "_id_vista", None):
+            return
+        self._id_vista = self.raiz.after(retraso, self._vista_diferida)
+
+    def _vista_diferida(self):
+        self._id_vista = None
+        try:
+            if self.raiz.winfo_exists():
+                self._mostrar_vista()
+        except tk.TclError:
+            pass
+
+    def _zoom_caja(self):
+        """Valor del zoom de la vista previa, entre 1 y 3."""
+        try:
+            valor = float(self.var_zoom.get())
+        except (tk.TclError, ValueError):
+            valor = 1.0
+        return round(min(max(valor, 1.0), 3.0), 2)
+
+    def _cambiar_zoom(self, _valor=None):
+        """Aplica el zoom de la foto del preview."""
+        if self._actualizando_controles:
+            return
+        zoom = self._zoom_caja()
+        self.etiqueta_zoom.configure(text=f"{zoom:.2f}×")
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        estado = self._transformacion(ruta)
+        estado["zoom"] = zoom
+        self.transformaciones[ruta] = normalizar_edicion(estado)
+        if not self._deslizando:
+            self._guardar_borrador()
+        self._programar_vista()
+
+    def _empezar_deslizador(self, evento=None):
+        """Antes de mover un deslizador: guarda el estado para Undo."""
+        ruta = self._ruta_en_vista()
+        if ruta is not None:
+            self._deslizando = True
+            self._desliz_widget = getattr(evento, "widget", None)
+            self._antes_de_editar(ruta)
+
+    def _terminar_deslizador(self, evento=None):
+        """Al soltar un deslizador: anota el cambio y guarda."""
+        self._deslizando = False
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            self._look_antes = None
+            return
+        antes = self.historial_pos
+        self._cerrar_historial(ruta)
+        widget = getattr(evento, "widget", None)
+        if widget is not None and self.historial_pos == antes + 1:
+            # Anota qué deslizador dejó este paso: si justo después llega
+            # un doble clic, el paso del primer clic se puede quitar.
+            self._cierre_desliz = (ruta, widget, self.historial_pos)
+        else:
+            self._cierre_desliz = None
+        self._guardar_borrador()
+        self._mostrar_vista()
+
+    def _cerrar_historial_actual(self, _evento=None):
+        self._deslizando = False
+        ruta = self._ruta_en_vista()
+        if ruta is not None:
+            self._cerrar_historial(ruta)
+
+    def _cambiar_en_lista(self, grupo, clave, minimo, maximo, _valor=None):
+        """Aplica un ajuste o un efecto de la foto del preview."""
+        if self._actualizando_controles:
+            return
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        variables = self.var_ajustes if grupo == "ajustes" else self.var_efectos
+        valor = _numero_ajuste(variables[clave].get(), minimo, maximo)
+        estado = self._transformacion(ruta)
+        estado[grupo][clave] = valor
+        self.transformaciones[ruta] = estado
+        for panel in self._paneles_vivos():
+            etiquetas = (panel["etiquetas_ajustes"] if grupo == "ajustes"
+                         else panel["etiquetas_efectos"])
+            if minimo < 0:
+                etiquetas[clave].configure(
+                    text=f"{valor:+d}" if valor else "0"
+                )
+            else:
+                etiquetas[clave].configure(text=str(valor))
+        # Mientras se arrastra el deslizador, el borrador se guarda al soltar.
+        if not self._deslizando:
+            self._guardar_borrador()
+        self._programar_vista()
+
+    def _cambiar_numero(self, clave, variable, etiqueta, minimo, maximo,
+                        sufijo="", _valor=None):
+        """Aplica un control simple (enderezar, perspectiva) a la foto."""
+        if self._actualizando_controles:
+            return
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        valor = _numero_ajuste(variable.get(), minimo, maximo)
+        texto = f"{valor:+d}{sufijo}" if valor else f"0{sufijo}"
+        for panel in self._paneles_vivos():
+            otra = panel["etiquetas"].get(clave)
+            if otra is not None:
+                otra.configure(text=texto)
+        estado = self._transformacion(ruta)
+        estado[clave] = valor
+        self.transformaciones[ruta] = estado
+        if not self._deslizando:
+            self._guardar_borrador()
+        self._programar_vista()
+
+    def _elegir_color_efecto(self, clave):
+        """Pide al selector el color de un efecto (ver TITULOS_COLOR_EFECTO)."""
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        estado = self._transformacion(ruta)
+        actual = estado[clave]
+        elegido = colorchooser.askcolor(
+            color=actual, title=TITULOS_COLOR_EFECTO[clave]
+        )
+        if not elegido or not elegido[1]:
+            return
+        color = _color_hex(elegido[1], actual)
+        if color == actual:
+            return
+        self._antes_de_editar(ruta)
+        estado[clave] = color
+        self.transformaciones[ruta] = estado
+        self._cerrar_historial(ruta)
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(
+            f"{Path(ruta).name}: {TITULOS_COLOR_EFECTO[clave].lower()} "
+            f"{color}."
+        )
+
+    def _cambiar_relacion(self, _evento=None):
+        """Cambia la forma de la foto que se publica (ver RELACIONES)."""
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        self._antes_de_editar(ruta)
+        estado = self._transformacion(ruta)
+        relacion = self.var_relacion.get()
+        if relacion in RELACIONES:
+            estado["relacion"] = relacion
+        self.transformaciones[ruta] = estado
+        self._cerrar_historial(ruta)
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(
+            f"{Path(ruta).name}: aspect ratio {estado['relacion']}."
+        )
+
+    def auto_luz(self):
+        """Pone brillo y contraste mirando el histograma de la foto."""
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            return
+        parametros = dict(self._parametros_foto(ruta))
+        ajustes = dict(parametros.get("ajustes") or {})
+        ajustes["brillo"] = 0
+        ajustes["contraste"] = 0
+        parametros["ajustes"] = ajustes
+        try:
+            original = self._foto_para_vista(ruta)
+            # Sin marco: el histograma mira solo la foto.
+            imagen = ajustar_imagen(original, False, **parametros)
+        except (OSError, UnidentifiedImageError) as error:
+            self.escribir(
+                f"Auto light: could not open {Path(ruta).name}: {error}"
+            )
+            return
+        brillo, contraste = _auto_luz(imagen)
+        self._antes_de_editar(ruta)
+        estado = self._transformacion(ruta)
+        estado["ajustes"]["brillo"] = brillo
+        estado["ajustes"]["contraste"] = contraste
+        self.transformaciones[ruta] = estado
+        self._cerrar_historial(ruta)
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(
+            f"{Path(ruta).name}: auto light, brightness {brillo:+d}, "
+            f"contrast {contraste:+d}."
+        )
+
+    def _aplicar_retoque(self, ruta):
+        """Guarda en la foto el bokeh y el suavizar piel elegidos."""
+        estado = self._transformacion(ruta)
+        estado["bokeh"] = _numero_ajuste(self.var_bokeh.get(), 0, 100)
+        estado["suavizar_piel"] = _numero_ajuste(
+            self.var_suavizar_piel.get(), 0, 100
+        )
+        self.transformaciones[ruta] = estado
+
+    def _cambiar_retoque(self, _valor=None):
+        """Aplica el retoque local a la foto del preview."""
+        if self._actualizando_controles:
+            return
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        bokeh = _numero_ajuste(self.var_bokeh.get(), 0, 100)
+        piel = _numero_ajuste(self.var_suavizar_piel.get(), 0, 100)
+        for panel in self._paneles_vivos():
+            panel["etiquetas"]["bokeh"].configure(text=str(bokeh))
+            panel["etiquetas"]["piel"].configure(text=str(piel))
+        if not self._deslizando:
+            self._antes_de_editar(ruta)
+        self._aplicar_retoque(ruta)
+        if not self._deslizando:
+            self._cerrar_historial(ruta)
+            self._guardar_borrador()
+        self._programar_vista()
+
+    def _doble_cero(self, escala, grupo, clave, variable, minimo, maximo,
+                    sufijo=""):
+        """Conecta el doble clic de un deslizador para volverlo a cero."""
+        escala.bind(
+            "<Double-Button-1>",
+            lambda evento: self._reiniciar_deslizador(
+                grupo, clave, variable, minimo, maximo, sufijo, evento
+            ),
+        )
+
+    def _reiniciar_deslizador(self, grupo, clave, variable, minimo, maximo,
+                              sufijo="", evento=None):
+        """Doble clic en un deslizador de Adjust & effects: lo pone a cero."""
+        if self._actualizando_controles:
+            return "break"
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return "break"
+        if _numero_ajuste(variable.get(), minimo, maximo) == 0:
+            return "break"
+        cierre = self._cierre_desliz
+        self._antes_de_editar(ruta)
+        self._deslizando = True
+        variable.set(0)
+        if grupo in ("ajustes", "efectos"):
+            self._cambiar_en_lista(grupo, clave, minimo, maximo)
+        elif grupo == "numero":
+            self._cambiar_numero(
+                clave, variable, None, minimo, maximo, sufijo
+            )
+        else:
+            self._cambiar_retoque()
+        self._terminar_deslizador()
+        # El primer clic del doble clic pudo mover el deslizador y dejar
+        # su propio paso en el historial: se quita para que Undo vuelva
+        # directo al valor de antes.
+        widget = getattr(evento, "widget", None)
+        if (cierre is not None and widget is not None
+                and cierre[0] == ruta and cierre[1] is widget):
+            pila = self.historial_pila
+            pos = self.historial_pos
+            if (pos >= 2 and pos == len(pila) - 1
+                    and cierre[2] == pos - 1):
+                del pila[pos - 1]
+                self.historial_pos = pos - 1
+                if (self.historial_pos >= 1
+                        and pila[self.historial_pos]
+                        == pila[self.historial_pos - 1]):
+                    # El reinicio deja la foto como antes del clic.
+                    del pila[self.historial_pos]
+                    self.historial_pos -= 1
+                self._historial_fusion = None
+                self._actualizar_botones_historial()
+        return "break"
+
+    def _crear_panel_efectos(self, padre, empaquetar=True):
+        """Crea los controles de Adjust & effects en el marco padre.
+
+        Devuelve el panel con sus etiquetas y botones. Los deslizadores
+        comparten las variables de la app, también en la ventana grande.
+        """
+        marco_panel = tk.Frame(padre, bg=TARJETA)
+        if empaquetar:
+            marco_panel.pack(fill="x")
+
+        fila_end = tk.Frame(marco_panel, bg=TARJETA)
+        fila_end.pack(fill="x", pady=(8, 0))
+        tk.Label(fila_end, text="Straighten", bg=TARJETA, fg=TEXTO_SUAVE,
+                 width=16, anchor="w", font=(FUENTE, 8)).pack(side="left")
+        escala_enderezar = tk.Scale(
+            fila_end, from_=-15, to=15, resolution=1, orient="horizontal",
+            variable=self.var_enderezar, showvalue=0, length=170,
+            width=12, sliderlength=16, sliderrelief="flat",
+            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+            highlightthickness=0, activebackground=ACENTO_CLARO,
+            command=lambda _v: self._cambiar_numero(
+                "enderezar", self.var_enderezar, etiqueta_enderezar,
+                -15, 15, "°",
+            ),
+        )
+        escala_enderezar.pack(side="left", padx=(6, 6))
+        escala_enderezar.bind("<ButtonPress-1>", self._empezar_deslizador)
+        escala_enderezar.bind("<ButtonRelease-1>", self._terminar_deslizador)
+        self._doble_cero(
+            escala_enderezar, "numero", "enderezar",
+            self.var_enderezar, -15, 15, "°",
+        )
+        etiqueta_enderezar = tk.Label(
+            fila_end, text="0°", bg=TARJETA, fg=TEXTO_SUAVE, width=4,
+            anchor="w", font=(FUENTE, 8),
+        )
+        etiqueta_enderezar.pack(side="left")
+
+        fila_persp = tk.Frame(marco_panel, bg=TARJETA)
+        fila_persp.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_persp, text="Perspective", bg=TARJETA, fg=TEXTO_SUAVE,
+                 width=16, anchor="w", font=(FUENTE, 8)).pack(side="left")
+        escala_perspectiva = tk.Scale(
+            fila_persp, from_=-100, to=100, resolution=1, orient="horizontal",
+            variable=self.var_perspectiva, showvalue=0, length=170,
+            width=12, sliderlength=16, sliderrelief="flat",
+            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+            highlightthickness=0, activebackground=ACENTO_CLARO,
+            command=lambda _v: self._cambiar_numero(
+                "perspectiva", self.var_perspectiva,
+                etiqueta_perspectiva, -100, 100,
+            ),
+        )
+        escala_perspectiva.pack(side="left", padx=(6, 6))
+        escala_perspectiva.bind("<ButtonPress-1>", self._empezar_deslizador)
+        escala_perspectiva.bind(
+            "<ButtonRelease-1>", self._terminar_deslizador
+        )
+        self._doble_cero(
+            escala_perspectiva, "numero", "perspectiva",
+            self.var_perspectiva, -100, 100,
+        )
+        etiqueta_perspectiva = tk.Label(
+            fila_persp, text="0", bg=TARJETA, fg=TEXTO_SUAVE, width=4,
+            anchor="w", font=(FUENTE, 8),
+        )
+        etiqueta_perspectiva.pack(side="left")
+
+        fila_rel = tk.Frame(marco_panel, bg=TARJETA)
+        fila_rel.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_rel, text="Aspect ratio", bg=TARJETA, fg=TEXTO_SUAVE,
+                 width=16, anchor="w", font=(FUENTE, 8)).pack(side="left")
+        combo_relacion = ttk.Combobox(
+            fila_rel, textvariable=self.var_relacion, state="readonly",
+            width=16, values=list(RELACIONES),
+        )
+        combo_relacion.pack(side="left", padx=(6, 0))
+        combo_relacion.bind(
+            "<<ComboboxSelected>>", self._cambiar_relacion
+        )
+
+        fila_auto_luz = tk.Frame(marco_panel, bg=TARJETA)
+        fila_auto_luz.pack(fill="x", pady=(10, 0))
+        tk.Label(fila_auto_luz, text="Light and colour", bg=TARJETA,
+                 fg=TEXTO_SUAVE, font=(FUENTE, 8)).pack(side="left")
+        ttk.Button(
+            fila_auto_luz, text="Auto light", width=16,
+            command=self.auto_luz,
+        ).pack(side="right")
+
+        etiquetas_ajustes = {}
+        for clave, texto in (
+            ("brillo", "Brightness"), ("contraste", "Contrast"),
+            ("luces", "Highlights"), ("sombras", "Shadows"),
+            ("negros", "Blacks"), ("saturacion", "Saturation"),
+            ("vibrance", "Vibrance"), ("temperatura", "Temperature"),
+            ("tinte", "Tint"), ("matiz", "Hue"), ("nitidez", "Sharpness"),
+            ("claridad", "Clarity"), ("dehaze", "Dehaze"),
+            ("ruido", "Noise reduction"),
+        ):
+            fila = tk.Frame(marco_panel, bg=TARJETA)
+            fila.pack(fill="x", pady=(6, 0))
+            tk.Label(fila, text=texto, bg=TARJETA, fg=TEXTO_SUAVE, width=16,
+                     anchor="w", font=(FUENTE, 8)).pack(side="left")
+            escala = tk.Scale(
+                fila, from_=-100, to=100, resolution=1, orient="horizontal",
+                variable=self.var_ajustes[clave], showvalue=0, length=170,
+                width=12, sliderlength=16, sliderrelief="flat",
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                highlightthickness=0, activebackground=ACENTO_CLARO,
+                command=lambda _v, c=clave: self._cambiar_en_lista(
+                    "ajustes", c, -100, 100
+                ),
+            )
+            escala.pack(side="left", padx=(6, 6))
+            escala.bind("<ButtonPress-1>", self._empezar_deslizador)
+            escala.bind("<ButtonRelease-1>", self._terminar_deslizador)
+            self._doble_cero(
+                escala, "ajustes", clave, self.var_ajustes[clave],
+                -100, 100,
+            )
+            etiqueta = tk.Label(fila, text="0", bg=TARJETA, fg=TEXTO_SUAVE,
+                                width=4, anchor="w", font=(FUENTE, 8))
+            etiqueta.pack(side="left")
+            etiquetas_ajustes[clave] = etiqueta
+
+        etiquetas_efectos = {}
+        for clave, texto in (
+            ("vineta", "Vignette"), ("grano", "Grain"),
+            ("resplandor", "Glow"), ("fuga_luz", "Light leak"),
+            ("split_toning", "Split tone"), ("tilt_shift", "Tilt-shift"),
+            ("aberracion", "Chromatic"), ("orton", "Soft focus"),
+            ("duotono", "Duotone"), ("polvo", "Dust & scratches"),
+            ("color_pop", "Color pop"), ("prisma", "Prism"),
+            ("vhs", "VHS"),
+        ):
+            fila = tk.Frame(marco_panel, bg=TARJETA)
+            fila.pack(fill="x", pady=(6, 0))
+            tk.Label(fila, text=texto, bg=TARJETA, fg=TEXTO_SUAVE, width=16,
+                     anchor="w", font=(FUENTE, 8)).pack(side="left")
+            escala = tk.Scale(
+                fila, from_=0, to=100, resolution=1, orient="horizontal",
+                variable=self.var_efectos[clave], showvalue=0, length=170,
+                width=12, sliderlength=16, sliderrelief="flat",
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                highlightthickness=0, activebackground=ACENTO_CLARO,
+                command=lambda _v, c=clave: self._cambiar_en_lista(
+                    "efectos", c, 0, 100
+                ),
+            )
+            escala.pack(side="left", padx=(6, 6))
+            escala.bind("<ButtonPress-1>", self._empezar_deslizador)
+            escala.bind("<ButtonRelease-1>", self._terminar_deslizador)
+            self._doble_cero(
+                escala, "efectos", clave, self.var_efectos[clave],
+                0, 100,
+            )
+            etiqueta = tk.Label(fila, text="0", bg=TARJETA, fg=TEXTO_SUAVE,
+                                width=4, anchor="w", font=(FUENTE, 8))
+            etiqueta.pack(side="left")
+            etiquetas_efectos[clave] = etiqueta
+
+        botones_colores = {}
+        for titulo, colores in (
+            ("Split tone", (("tono_sombras", "Shadows"),
+                            ("tono_luces", "Lights"))),
+            ("Duotone", (("duo_negro", "Dark"), ("duo_claro", "Light"))),
+            ("Color pop", (("pop_color", "Keep"),)),
+            ("Light leak", (("fuga_color", "Colour"),)),
+        ):
+            fila = tk.Frame(marco_panel, bg=TARJETA)
+            fila.pack(fill="x", pady=(6, 0))
+            tk.Label(fila, text=titulo, bg=TARJETA, fg=TEXTO_SUAVE,
+                     width=16, anchor="w", font=(FUENTE, 8)).pack(side="left")
+            for clave, texto in colores:
+                tk.Label(fila, text=texto, bg=TARJETA, fg=TEXTO_SUAVE,
+                         font=(FUENTE, 8)).pack(side="left", padx=(8, 4))
+                boton = tk.Button(
+                    fila, text="", width=4, height=1, padx=2, pady=2,
+                    font=(FUENTE, 8), bd=0, relief="flat",
+                    highlightthickness=1, highlightbackground=BORDE,
+                    highlightcolor=ACENTO, cursor="hand2", takefocus=0,
+                    bg=COLORES_EFECTO[clave],
+                    activebackground=COLORES_EFECTO[clave],
+                    command=lambda c=clave: self._elegir_color_efecto(c),
+                )
+                boton.pack(side="left")
+                botones_colores[clave] = boton
+
+        fila_rect = tk.Frame(marco_panel, bg=TARJETA)
+        fila_rect.pack(fill="x", pady=(10, 0))
+        tk.Label(fila_rect, text="Local retouch", bg=TARJETA,
+                 fg=TEXTO_SUAVE, font=(FUENTE, 8)).pack(side="left")
+        fila_bokeh = tk.Frame(marco_panel, bg=TARJETA)
+        fila_bokeh.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_bokeh, text="Bokeh", bg=TARJETA, fg=TEXTO_SUAVE,
+                 width=16, anchor="w", font=(FUENTE, 8)).pack(side="left")
+        escala_bokeh = tk.Scale(
+            fila_bokeh, from_=0, to=100, resolution=1, orient="horizontal",
+            variable=self.var_bokeh, showvalue=0, length=170,
+            width=12, sliderlength=16, sliderrelief="flat",
+            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+            highlightthickness=0, activebackground=ACENTO_CLARO,
+            command=self._cambiar_retoque,
+        )
+        escala_bokeh.pack(side="left", padx=(6, 6))
+        escala_bokeh.bind("<ButtonPress-1>", self._empezar_deslizador)
+        escala_bokeh.bind("<ButtonRelease-1>", self._terminar_deslizador)
+        self._doble_cero(
+            escala_bokeh, "retoque", "bokeh", self.var_bokeh, 0, 100,
+        )
+        etiqueta_bokeh = tk.Label(fila_bokeh, text="0", bg=TARJETA,
+                                       fg=TEXTO_SUAVE, width=4, anchor="w",
+                                       font=(FUENTE, 8))
+        etiqueta_bokeh.pack(side="left")
+        fila_piel = tk.Frame(marco_panel, bg=TARJETA)
+        fila_piel.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_piel, text="Smooth skin", bg=TARJETA, fg=TEXTO_SUAVE,
+                 width=16, anchor="w", font=(FUENTE, 8)).pack(side="left")
+        escala_piel = tk.Scale(
+            fila_piel, from_=0, to=100, resolution=1, orient="horizontal",
+            variable=self.var_suavizar_piel, showvalue=0, length=170,
+            width=12, sliderlength=16, sliderrelief="flat",
+            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+            highlightthickness=0, activebackground=ACENTO_CLARO,
+            command=self._cambiar_retoque,
+        )
+        escala_piel.pack(side="left", padx=(6, 6))
+        escala_piel.bind("<ButtonPress-1>", self._empezar_deslizador)
+        escala_piel.bind("<ButtonRelease-1>", self._terminar_deslizador)
+        self._doble_cero(
+            escala_piel, "retoque", "piel", self.var_suavizar_piel, 0, 100,
+        )
+        etiqueta_piel = tk.Label(fila_piel, text="0", bg=TARJETA,
+                                      fg=TEXTO_SUAVE, width=4, anchor="w",
+                                      font=(FUENTE, 8))
+        etiqueta_piel.pack(side="left")
+
+        panel = {
+            "frame": marco_panel,
+            "etiquetas_ajustes": etiquetas_ajustes,
+            "etiquetas_efectos": etiquetas_efectos,
+            "botones_colores": botones_colores,
+            "etiquetas": {
+                "enderezar": etiqueta_enderezar,
+                "perspectiva": etiqueta_perspectiva,
+                "bokeh": etiqueta_bokeh,
+                "piel": etiqueta_piel,
+            },
+        }
+        self.paneles_efecto.append(panel)
+        return panel
+
+    def _paneles_vivos(self):
+        """Paneles de Adjust & effects abiertos: el principal y el grande."""
+        vivos = []
+        for panel in getattr(self, "paneles_efecto", []):
+            try:
+                if panel["frame"].winfo_exists():
+                    vivos.append(panel)
+            except tk.TclError:
+                pass
+        return vivos
+
+    def abrir_ventana_efectos(self):
+        """Abre Adjust & effects en una ventana aparte, con la foto grande."""
+        ventana = self._ventana_efectos
+        if ventana is not None:
+            try:
+                if ventana.winfo_exists():
+                    ventana.deiconify()
+                    ventana.lift()
+                    ventana.focus_set()
+                    return
+            except tk.TclError:
+                pass
+        # Si la ventana se cerró por fuera, quita su panel de la lista.
+        self.paneles_efecto = self._paneles_vivos()
+        ventana, marco = self._ventana_secundaria("Adjust & effects")
+        self._ventana_efectos = ventana
+        self._atajos_edicion(ventana)
+        # Cada vez que se abre, la foto empieza ajustada a la caja.
+        self._zoom_grande = False
+        self._grande_base = None
+        self._grande_ruta = None
+        self._grande_pan = None
+        self._arrastrando_grande = False
+        self._arrastre_grande_inicio = None
+        ancho_pantalla = ventana.winfo_screenwidth()
+        alto_pantalla = ventana.winfo_screenheight()
+        # La foto ocupa hasta 900 px de ancho y el alto que deje la pantalla.
+        ancho_foto = max(480, min(900, ancho_pantalla - 560))
+        alto_foto = max(320, min(880, alto_pantalla - 260))
+        self._tam_foto_grande = (ancho_foto - 4, alto_foto - 4)
+        self._tam_caja_grande = (ancho_foto - 2, alto_foto - 2)
+        marco.configure(padx=18, pady=12)
+        cuerpo = tk.Frame(marco, bg=TARJETA)
+        cuerpo.grid(row=2, column=0, sticky="nw")
+
+        caja = tk.Frame(
+            cuerpo, bg=TARJETA_ALT, width=ancho_foto, height=alto_foto,
+            highlightthickness=1, bd=0,
+            highlightbackground=mezclar(CIAN, FONDO, 0.55),
+        )
+        caja.grid(row=0, column=0, sticky="nw")
+        caja.pack_propagate(False)
+        self.lienzo_vista_grande = tk.Canvas(
+            caja, bg=TARJETA_ALT, highlightthickness=0, bd=0,
+            width=ancho_foto, height=alto_foto,
+        )
+        self.lienzo_vista_grande.pack(fill="both", expand=True)
+        self._item_grande = self.lienzo_vista_grande.create_image(
+            0, 0, anchor="nw", state="hidden"
+        )
+        self._texto_grande = self.lienzo_vista_grande.create_text(
+            ancho_foto // 2, alto_foto // 2, anchor="center",
+            fill=TEXTO_SUAVE, font=(FUENTE, 10), justify="center",
+            text="Choose a photo\nto see it here",
+        )
+        self.lienzo_vista_grande.bind(
+            "<Double-Button-1>", self._alternar_zoom_grande
+        )
+        self.lienzo_vista_grande.bind(
+            "<ButtonPress-1>", self._empezar_arrastre_grande
+        )
+        self.lienzo_vista_grande.bind("<B1-Motion>", self._arrastrar_grande)
+        self.lienzo_vista_grande.bind(
+            "<ButtonRelease-1>", self._soltar_arrastre_grande
+        )
+        pie_grande = tk.Frame(marco, bg=TARJETA)
+        pie_grande.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        self.etiqueta_vista_grande = tk.Label(
+            pie_grande, text="", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 8), anchor="w",
+        )
+        self.etiqueta_vista_grande.pack(side="left")
+        boton_zoom_grande = ttk.Button(
+            pie_grande, text="100%", command=self._alternar_zoom_grande,
+        )
+        boton_zoom_grande.pack(side="right")
+
+        columna = tk.Frame(cuerpo, bg=TARJETA, width=400, height=alto_foto)
+        columna.grid(row=0, column=1, sticky="nw", padx=(14, 0))
+        columna.pack_propagate(False)
+        # Acciones de edición, siempre a la vista encima del panel.
+        fila_grande = tk.Frame(columna, bg=TARJETA)
+        fila_grande.pack(side="top", fill="x")
+        boton_deshacer_grande = ttk.Button(
+            fila_grande, text="Undo", width=5, state="disabled",
+            command=self.deshacer_foto,
+        )
+        boton_deshacer_grande.pack(side="left")
+        boton_rehacer_grande = ttk.Button(
+            fila_grande, text="Redo", width=5, state="disabled",
+            command=self.rehacer_foto,
+        )
+        boton_rehacer_grande.pack(side="left", padx=(4, 0))
+        boton_antes_grande = ttk.Button(
+            fila_grande, text="Before / After",
+        )
+        boton_antes_grande.pack(side="left", padx=(4, 0))
+        boton_antes_grande.bind("<ButtonPress-1>", self._apretar_antes)
+        boton_antes_grande.bind("<ButtonRelease-1>", self._soltar_antes)
+        boton_antes_grande.bind("<FocusOut>", self._soltar_antes)
+        ttk.Button(
+            fila_grande, text="Reset", width=5,
+            command=self.enderezar_foto,
+        ).pack(side="left", padx=(4, 0))
+        ttk.Button(
+            fila_grande, text="Apply to all",
+            command=self.aplicar_a_todas,
+        ).pack(side="left", padx=(4, 0))
+        self._botones_grande = {
+            "deshacer": boton_deshacer_grande,
+            "rehacer": boton_rehacer_grande,
+            "zoom": boton_zoom_grande,
+        }
+        self._fila_grande = fila_grande
+        zona = tk.Frame(columna, bg=TARJETA)
+        zona.pack(side="top", fill="both", expand=True, pady=(8, 0))
+        lienzo = tk.Canvas(
+            zona, bg=TARJETA, highlightthickness=0, bd=0,
+            width=384, height=alto_foto - 38,
+        )
+        barra = ttk.Scrollbar(zona, orient="vertical", command=lienzo.yview)
+        lienzo.configure(yscrollcommand=barra.set)
+        barra.pack(side="right", fill="y")
+        lienzo.pack(side="left", fill="both", expand=True)
+        dentro = tk.Frame(lienzo, bg=TARJETA)
+        ventana_panel = lienzo.create_window((0, 0), window=dentro, anchor="nw")
+
+        def ajustar(_evento=None):
+            try:
+                ancho_actual = max(360, lienzo.winfo_width())
+                alto = max(dentro.winfo_reqheight(), lienzo.winfo_height())
+                lienzo.itemconfigure(
+                    ventana_panel, width=ancho_actual, height=alto
+                )
+                lienzo.configure(scrollregion=(0, 0, ancho_actual, alto))
+            except tk.TclError:
+                pass
+
+        lienzo.bind("<Configure>", ajustar)
+        dentro.bind("<Configure>", ajustar)
+        lienzo.configure(yscrollincrement=24)
+        self._lienzo_panel_grande = lienzo
+        self._dentro_panel_grande = dentro
+        self._ajustar_panel_grande = ajustar
+        ventana.bind("<MouseWheel>", self._rueda_panel_grande)
+
+        self._panel_grande = self._crear_panel_efectos(dentro)
+        self._panel_grande["frame"].bind("<Configure>", ajustar)
+        ventana.protocol("WM_DELETE_WINDOW", self._cerrar_ventana_efectos)
+        ventana.update_idletasks()
+        # El área de desplazamiento se calcula cuando el panel ya tiene
+        # su alto real; antes, Tk lo dejaba a la altura de la caja y los
+        # últimos efectos quedaban cortados.
+        ajustar()
+        ancho_ventana = ventana.winfo_reqwidth()
+        alto_ventana = ventana.winfo_reqheight()
+        x = self.raiz.winfo_rootx() + max(
+            0, (self.raiz.winfo_width() - ancho_ventana) // 2
+        )
+        y = self.raiz.winfo_rooty() + max(
+            0, (self.raiz.winfo_height() - alto_ventana) // 2
+        )
+        x = min(max(0, x), max(0, ancho_pantalla - ancho_ventana))
+        y = min(max(0, y), max(0, alto_pantalla - alto_ventana - 40))
+        ventana.geometry(f"+{x}+{y}")
+        self._sincronizar_controles(self._ruta_en_vista())
+        self._actualizar_botones_historial()
+        self._mostrar_vista_grande()
+        ventana.focus_set()
+
+    def _cerrar_ventana_efectos(self):
+        """Cierra la ventana grande de Adjust & effects."""
+        panel = self._panel_grande
+        if panel is not None and panel in self.paneles_efecto:
+            self.paneles_efecto.remove(panel)
+        self._panel_grande = None
+        self._foto_vista_grande = None
+        self._zoom_grande = False
+        self._grande_base = None
+        self._grande_ruta = None
+        self._grande_tam = (0, 0)
+        self._grande_mirando = False
+        self._grande_pan = None
+        self._arrastrando_grande = False
+        self._arrastre_grande_inicio = None
+        self._item_grande = None
+        self._texto_grande = None
+        self._lienzo_panel_grande = None
+        self._dentro_panel_grande = None
+        self._ajustar_panel_grande = None
+        if self._botones_grande is not None:
+            self._botones_grande = None
+            self._fila_grande = None
+        ventana = self._ventana_efectos
+        self._ventana_efectos = None
+        if self._mirando_antes:
+            # Si se cierra con Before / After apretado, vuelve la foto.
+            self._mirando_antes = False
+            try:
+                self._mostrar_vista()
+            except tk.TclError:
+                pass
+        if ventana is not None:
+            try:
+                ventana.destroy()
+            except tk.TclError:
+                pass
+
+    def _rueda_panel_grande(self, evento):
+        """Sube o baja el panel de la ventana grande con la rueda del ratón."""
+        lienzo = getattr(self, "_lienzo_panel_grande", None)
+        dentro = getattr(self, "_dentro_panel_grande", None)
+        if self._ventana_efectos is None or lienzo is None or dentro is None:
+            return None
+        widget = evento.widget
+        en_panel = False
+        while widget is not None:
+            if widget is dentro or widget is lienzo:
+                en_panel = True
+                break
+            widget = getattr(widget, "master", None)
+        if not en_panel:
+            # Windows manda la rueda al widget con el foco; si el foco no
+            # está en el panel, mira si el puntero está encima del panel.
+            try:
+                x = evento.x_root
+                y = evento.y_root
+                en_panel = (
+                    lienzo.winfo_rootx() <= x
+                    < lienzo.winfo_rootx() + lienzo.winfo_width()
+                    and lienzo.winfo_rooty() <= y
+                    < lienzo.winfo_rooty() + lienzo.winfo_height()
+                )
+            except tk.TclError:
+                return None
+        if not en_panel:
+            return None
+        delta = getattr(evento, "delta", 0)
+        if not delta:
+            return None
+        pasos = -int(delta / 120)
+        if pasos == 0:
+            pasos = -1 if delta > 0 else 1
+        try:
+            lienzo.yview_scroll(pasos * 3, "units")
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _pintar_vista_grande(self, imagen, ruta, ancho, alto, mirando_antes):
+        """Pinta en la ventana grande una copia de la foto ya ajustada."""
+        ventana = self._ventana_efectos
+        if ventana is None:
+            return
+        try:
+            if not ventana.winfo_exists():
+                return
+            if ruta != self._grande_ruta:
+                # Otra foto: al 100 % se empieza por el centro.
+                self._grande_pan = None
+            self._grande_base = imagen.copy()
+            self._grande_ruta = ruta
+            self._grande_tam = (ancho, alto)
+            self._grande_mirando = bool(mirando_antes)
+            self._dibujar_grande()
+        except tk.TclError:
+            pass
+
+    def _tam_vista_grande(self):
+        """Ancho y alto de la caja de la foto en la ventana grande."""
+        lienzo = getattr(self, "lienzo_vista_grande", None)
+        if lienzo is not None:
+            try:
+                ancho, alto = lienzo.winfo_width(), lienzo.winfo_height()
+                if ancho > 10 and alto > 10:
+                    return ancho, alto
+            except tk.TclError:
+                pass
+        return getattr(self, "_tam_caja_grande", self._tam_foto_grande)
+
+    def _pan_grande(self, tam):
+        """Esquina visible al 100 %, sin salirse de la foto ni dejar huecos."""
+        grande_w, grande_h = tam
+        vista_w, vista_h = self._tam_vista_grande()
+        pan = self._grande_pan
+        if not pan:
+            return (
+                max(0, (grande_w - vista_w) // 2),
+                max(0, (grande_h - vista_h) // 2),
+            )
+        return (
+            min(max(0, int(pan[0])), max(0, grande_w - vista_w)),
+            min(max(0, int(pan[1])), max(0, grande_h - vista_h)),
+        )
+
+    def _dibujar_grande(self):
+        """Pinta la foto de la ventana grande: ajustada o al 100 %."""
+        ventana = self._ventana_efectos
+        base = self._grande_base
+        if ventana is None or base is None:
+            return
+        try:
+            if not ventana.winfo_exists():
+                return
+            vista_w, vista_h = self._tam_vista_grande()
+            zoom = bool(self._zoom_grande)
+            grande = base.copy()
+            if zoom:
+                # Píxeles reales: la foto a su tamaño, con la firma a escala.
+                if self.var_firma.get():
+                    grande = dibujar_firma(
+                        grande, self.entrada_firma.get(), self._posicion(),
+                        self._estilo_firma(),
+                    )
+                pan_x, pan_y = self._pan_grande(grande.size)
+                self._grande_pan = [pan_x, pan_y]
+                if grande.width > vista_w:
+                    x = -pan_x
+                else:
+                    x = (vista_w - grande.width) // 2
+                if grande.height > vista_h:
+                    y = -pan_y
+                else:
+                    y = (vista_h - grande.height) // 2
+            else:
+                grande.thumbnail(self._tam_foto_grande, Image.Resampling.LANCZOS)
+                if self.var_firma.get():
+                    grande = dibujar_firma(
+                        grande, self.entrada_firma.get(), self._posicion(),
+                        self._estilo_firma(),
+                    )
+                x = (vista_w - grande.width) // 2
+                y = (vista_h - grande.height) // 2
+            self._foto_vista_grande = ImageTk.PhotoImage(grande)
+            self.lienzo_vista_grande.itemconfigure(
+                self._item_grande, image=self._foto_vista_grande,
+                state="normal",
+            )
+            self.lienzo_vista_grande.coords(self._item_grande, x, y)
+            self.lienzo_vista_grande.itemconfigure(
+                self._texto_grande, state="hidden"
+            )
+            self.lienzo_vista_grande.configure(
+                cursor="fleur" if zoom else ""
+            )
+            extra = "  ·  100% · drag to move" if zoom else ""
+            self.etiqueta_vista_grande.configure(
+                text=(
+                    f"{Path(self._grande_ruta).name}  ·  "
+                    f"{self._grande_tam[0]} × {self._grande_tam[1]} px"
+                    + ("  ·  original" if self._grande_mirando else "")
+                    + extra
+                )
+            )
+            boton = (self._botones_grande or {}).get("zoom")
+            if boton is not None:
+                boton.configure(text="Fit" if zoom else "100%")
+        except tk.TclError:
+            pass
+
+    def _alternar_zoom_grande(self, _evento=None):
+        """Pasa la foto grande de ajustada a 100 % (píxeles reales) y vuelta."""
+        if self._ventana_efectos is None or self._grande_base is None:
+            return "break"
+        self._zoom_grande = not self._zoom_grande
+        self._grande_pan = None
+        self._arrastrando_grande = False
+        self._arrastre_grande_inicio = None
+        self._dibujar_grande()
+        return "break"
+
+    def _empezar_arrastre_grande(self, evento):
+        """Apunta dónde empieza el arrastre de la foto al 100 %."""
+        if not self._zoom_grande or self._grande_base is None:
+            return None
+        self._arrastrando_grande = True
+        pan_x, pan_y = self._pan_grande(self._grande_base.size)
+        self._arrastre_grande_inicio = (evento.x, evento.y, pan_x, pan_y)
+        return None
+
+    def _arrastrar_grande(self, evento):
+        """Mueve la foto al 100 % con el ratón, sin salirse de la foto."""
+        if not self._arrastrando_grande or not self._zoom_grande:
+            return None
+        inicio = self._arrastre_grande_inicio
+        base = self._grande_base
+        if inicio is None or base is None:
+            return None
+        x0, y0, pan_x, pan_y = inicio
+        self._grande_pan = [
+            pan_x - (evento.x - x0), pan_y - (evento.y - y0)
+        ]
+        pan_x, pan_y = self._pan_grande(base.size)
+        self._grande_pan = [pan_x, pan_y]
+        vista_w, vista_h = self._tam_vista_grande()
+        if base.width > vista_w:
+            x = -pan_x
+        else:
+            x = (vista_w - base.width) // 2
+        if base.height > vista_h:
+            y = -pan_y
+        else:
+            y = (vista_h - base.height) // 2
+        try:
+            self.lienzo_vista_grande.coords(self._item_grande, x, y)
+        except tk.TclError:
+            pass
+        return None
+
+    def _soltar_arrastre_grande(self, _evento=None):
+        """Suelta la foto grande después de arrastrarla."""
+        self._arrastrando_grande = False
+        self._arrastre_grande_inicio = None
+        return None
+
+    def _mensaje_vista_grande(self, texto, detalle):
+        """Pone un aviso en la ventana grande (sin foto o con error)."""
+        ventana = self._ventana_efectos
+        if ventana is None:
+            return
+        try:
+            if not ventana.winfo_exists():
+                return
+            self._grande_base = None
+            self.lienzo_vista_grande.itemconfigure(
+                self._item_grande, state="hidden"
+            )
+            self.lienzo_vista_grande.itemconfigure(
+                self._texto_grande, text=texto, state="normal"
+            )
+            self.etiqueta_vista_grande.configure(text=detalle)
+            self._foto_vista_grande = None
+        except tk.TclError:
+            pass
+
+    def _mostrar_vista_grande(self):
+        """Pinta la foto de la ventana grande por su cuenta.
+
+        Se usa al abrir la ventana y cuando no hay foto. Con la ventana
+        principal abierta, la foto ya ajustada se comparte.
+        """
+        ventana = self._ventana_efectos
+        if ventana is None:
+            return
+        try:
+            if not ventana.winfo_exists():
+                return
+        except tk.TclError:
+            return
         indice = self._indice_vista()
         if indice is None:
-            self.lienzo_vista.configure(image="", text="Choose a photo\nto see it here")
-            self.caja_vista.configure(height=VISTA_ALTO)
+            self._mensaje_vista_grande(
+                "Choose a photo\nto see it here", "No photo"
+            )
+            return
+        ruta = self.fotos[indice]
+        datos = self._transformacion(ruta)
+        mirando_antes = self._mirando_antes and self._tiene_look(datos)
+        parametros = self._parametros_foto(ruta)
+        if mirando_antes:
+            parametros.update(
+                filtro="None", ajustes=None, efectos=None,
+                enderezar=0, perspectiva=0, bokeh=0, suavizar_piel=0,
+            )
+        try:
+            original = self._foto_para_vista(ruta)
+            imagen = ajustar_imagen(
+                original, self.var_borde.get(), **parametros
+            )
+        except (OSError, UnidentifiedImageError) as error:
+            self._mensaje_vista_grande(
+                "Could not open", "Could not open the photo"
+            )
+            self.escribir(f"Could not show {Path(ruta).name}: {error}")
+            return
+        self._pintar_vista_grande(
+            imagen, ruta, imagen.width, imagen.height, mirando_antes
+        )
+
+    def _plegar_efectos(self):
+        """Muestra u oculta los ajustes, los efectos y el retoque local."""
+        self._panel_efectos_abierto = not self._panel_efectos_abierto
+        if self._panel_efectos_abierto:
+            self.panel_efectos.pack(fill="x")
+            self.boton_efectos.configure(text="Adjust & effects ▾")
+        else:
+            self.panel_efectos.pack_forget()
+            self.boton_efectos.configure(text="Adjust & effects ▸")
+        self.raiz.update_idletasks()
+        self._ajustar_derecha()
+
+    def _empezar_arrastre(self, evento=None):
+        """Agarra la foto ampliada en el punto donde se aprieta el ratón."""
+        ruta = self._ruta_en_vista()
+        zoom = self._zoom_caja()
+        if ruta is None or zoom <= 1.0:
+            self._arrastrando_vista = False
+            return
+        estado = self._transformacion(ruta)
+        self._arrastrando_vista = True
+        self._arrastre_inicio = (
+            getattr(evento, "x", 0), getattr(evento, "y", 0),
+            estado["centro_x"], estado["centro_y"], zoom,
+        )
+        self._antes_de_editar(ruta)
+
+    def _arrastrar_vista(self, evento):
+        """Mueve la foto con el ratón, como si se agarrara del papel.
+
+        La foto sigue al cursor: si el ratón va 20 px a la derecha, la foto
+        se mueve 20 px a la derecha, sin saltos.
+        """
+        if not self._arrastrando_vista or not self._vista_tam:
+            return
+        if not self._arrastre_inicio:
+            return
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        x0, y0, centro_x, centro_y, zoom = self._arrastre_inicio
+        ancho_img, alto_img = self._vista_tam
+        estado = self._transformacion(ruta)
+        estado["centro_x"] = centro_x - (evento.x - x0) / max(
+            1.0, ancho_img * zoom
+        )
+        estado["centro_y"] = centro_y - (evento.y - y0) / max(
+            1.0, alto_img * zoom
+        )
+        self.transformaciones[ruta] = normalizar_edicion(estado)
+        self._mostrar_vista()
+
+    def _soltar_arrastre(self, _evento=None):
+        """Termina el arrastre de la foto y guarda el encuadre."""
+        if not self._arrastrando_vista:
+            return
+        self._arrastrando_vista = False
+        self._arrastre_inicio = None
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        self._cerrar_historial(ruta)
+        self._guardar_borrador()
+        self._mostrar_vista()
+
+    def encajar_foto(self):
+        """Saca el zoom y centra la foto del preview."""
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            return
+        self._antes_de_editar(ruta)
+        estado = self._transformacion(ruta)
+        estado["zoom"] = 1.0
+        estado["centro_x"] = 0.5
+        estado["centro_y"] = 0.5
+        self.transformaciones[ruta] = estado
+        self._cerrar_historial(ruta)
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(f"{Path(ruta).name}: framed to fit.")
+
+    def _encajar_evento(self, _evento=None):
+        """Doble clic sobre la vista previa: quita el zoom y centra."""
+        self.encajar_foto()
+
+    def _cargar_estilos(self):
+        """Lee los estilos guardados (edición, marco y firma con nombre)."""
+        try:
+            datos = json.loads(ESTILOS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            datos = {}
+        if isinstance(datos, dict):
+            for nombre, estilo in datos.items():
+                if isinstance(estilo, dict):
+                    self.estilos[str(nombre)] = normalizar_estilo(estilo)
+        if self.estilo_defecto not in self.estilos:
+            self.estilo_defecto = ""
+        self._refrescar_estilos(seleccionar=self.estilo_defecto)
+
+    def _guardar_estilos(self):
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            ESTILOS_FILE.write_text(
+                json.dumps(self.estilos, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+    def _refrescar_estilos(self, seleccionar=None):
+        if not hasattr(self, "combo_estilo"):
+            return
+        self.combo_estilo.configure(values=list(self.estilos))
+        if seleccionar is not None:
+            self.combo_estilo.set(seleccionar)
+        self._actualizar_estilo_defecto()
+
+    def _edicion_para_estilo(self, ruta):
+        """Las partes de la edición que viajan a otras fotos y estilos."""
+        estado = copy.deepcopy(self._transformacion(ruta))
+        for clave in ("giro", "voltear", "enderezar", "perspectiva",
+                      "bokeh", "suavizar_piel"):
+            estado.pop(clave, None)
+        return estado
+
+    def _marco_actual(self):
+        """Marco, color de borde, fondo y firma de los controles actuales."""
+        return normalizar_marco({
+            "borde_blanco": self.var_borde.get(),
+            "borde_color": self._color_borde(),
+            "borde_grosor": self._grosor_marco(),
+            "polaroid": self.var_polaroid.get(),
+            "fondo": self.var_fondo.get(),
+            "firma_activa": self.var_firma.get(),
+            "firma": self.entrada_firma.get(),
+            "posicion": self.var_posicion.get(),
+            "firma_tamano": self.var_tamano.get(),
+            "firma_letra": self.var_letra.get(),
+            "firma_opacidad": self._estilo_firma()["opacidad"],
+            "firma_logo_activo": self.var_firma_logo.get(),
+            "firma_logo": str(self.ruta_logo_firma or ""),
+        })
+
+    def _poner_marco(self, marco):
+        """Pone el marco, el color de borde, el fondo y la firma de un estilo."""
+        datos = normalizar_marco(marco)
+        color = datos["borde_color"]
+        self._borde_hex = color
+        nombre_color = next(
+            (nombre for nombre, valor in COLORES_BORDE.items()
+             if valor.lower() == color),
+            color,
+        )
+        self.var_borde_color.set(nombre_color)
+        self.var_borde.set(datos["borde_blanco"])
+        self.var_borde_grosor.set(float(datos["borde_grosor"]))
+        self.var_polaroid.set(datos["polaroid"])
+        self.var_fondo.set(datos["fondo"])
+        self.var_firma.set(datos["firma_activa"])
+        self.entrada_firma.delete(0, "end")
+        if datos["firma"]:
+            self.entrada_firma.insert(0, datos["firma"])
+        self.var_posicion.set(datos["posicion"])
+        self.var_tamano.set(datos["firma_tamano"])
+        self.var_letra.set(datos["firma_letra"])
+        self.var_opacidad.set(datos["firma_opacidad"])
+        self.var_firma_logo.set(datos["firma_logo_activo"])
+        self.ruta_logo_firma = datos["firma_logo"]
+        self._actualizar_etiqueta_logo()
+        self._cambiar_marco()
+        self._cambiar_opacidad()
+
+    def _poner_edicion(self, ruta, edicion):
+        """Copia filtro, encuadre, ajustes y efectos a una foto."""
+        estado = self._transformacion(ruta)
+        datos = normalizar_edicion(edicion)
+        for clave, valor in datos.items():
+            if clave in ("giro", "voltear", "enderezar", "perspectiva",
+                         "bokeh", "suavizar_piel"):
+                continue
+            estado[clave] = copy.deepcopy(valor)
+        self.transformaciones[ruta] = normalizar_edicion(estado)
+
+    def _poner_estilo(self, ruta, estilo):
+        """Copia la edición, el marco, el color, el fondo y la firma del estilo."""
+        datos = normalizar_estilo(estilo)
+        self._poner_edicion(ruta, datos["edicion"])
+        if datos["marco"] is not None:
+            self._poner_marco(datos["marco"])
+
+    def _aplicar_estilo_nuevas(self, rutas):
+        """Da el estilo por defecto a las fotos que se acaban de añadir."""
+        estilo = self.estilos.get(self.estilo_defecto)
+        if not estilo:
+            return
+        # Añadir fotos no es un paso de Deshacer.
+        self._sin_historial += 1
+        try:
+            for ruta in rutas:
+                if ruta not in self.transformaciones:
+                    self._poner_estilo(ruta, estilo)
+        finally:
+            self._sin_historial -= 1
+        self._guardar_ajustes()
+
+    def _actualizar_estilo_defecto(self, _evento=None):
+        """Marca la casilla si el estilo elegido es el de las fotos nuevas."""
+        if not hasattr(self, "var_estilo_defecto"):
+            return
+        self._actualizando_estilo = True
+        try:
+            nombre = ""
+            if hasattr(self, "combo_estilo"):
+                nombre = self.combo_estilo.get()
+            self.var_estilo_defecto.set(
+                bool(nombre) and self.estilo_defecto == nombre
+            )
+        finally:
+            self._actualizando_estilo = False
+
+    def _cambiar_estilo_defecto(self):
+        """Marca o desmarca el estilo elegido para las fotos nuevas."""
+        if getattr(self, "_actualizando_estilo", False):
+            return
+        nombre = self.combo_estilo.get()
+        if not self.var_estilo_defecto.get():
+            if nombre and self.estilo_defecto == nombre:
+                self.estilo_defecto = ""
+                self._guardar_ajustes()
+                self.escribir("New photos have no default style.")
+            self._actualizar_estilo_defecto()
+            return
+        if not nombre or nombre not in self.estilos:
+            self._actualizar_estilo_defecto()
+            messagebox.showinfo(
+                "Default style", "Choose a style in the Style list first.",
+                parent=self.raiz,
+            )
+            return
+        self.estilo_defecto = nombre
+        self._guardar_ajustes()
+        self._actualizar_estilo_defecto()
+        self.escribir(f"New photos use the style «{nombre}».")
+
+    def guardar_estilo(self):
+        """Guarda la edición, el marco y la firma de la foto como estilo."""
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            return
+        nombre = simpledialog.askstring(
+            "Save style", "Name for this style:", parent=self.raiz
+        )
+        if not nombre or not nombre.strip():
+            return
+        nombre = nombre.strip()[:40]
+        if nombre in self.estilos and not messagebox.askyesno(
+            "Save style",
+            f"A style named «{nombre}» already exists. Replace it?",
+            parent=self.raiz,
+        ):
+            return
+        self.estilos[nombre] = {
+            "edicion": self._edicion_para_estilo(ruta),
+            "marco": self._marco_actual(),
+        }
+        self._guardar_estilos()
+        self._refrescar_estilos(seleccionar=nombre)
+        self.escribir(f"Style «{nombre}» saved.")
+
+    def renombrar_estilo(self):
+        """Cambia el nombre del estilo elegido en la lista Style."""
+        nombre = self.combo_estilo.get()
+        if nombre not in self.estilos:
+            messagebox.showinfo(
+                "Rename style", "Choose a style in the Style list first.",
+                parent=self.raiz,
+            )
+            return
+        nuevo = simpledialog.askstring(
+            "Rename style", "New name for this style:",
+            initialvalue=nombre, parent=self.raiz,
+        )
+        if nuevo is None:
+            return
+        nuevo = nuevo.strip()[:40]
+        if not nuevo or nuevo == nombre:
+            return
+        if nuevo in self.estilos:
+            messagebox.showinfo(
+                "Rename style",
+                f"There is a style named «{nuevo}» already. "
+                "Choose another name.",
+                parent=self.raiz,
+            )
+            return
+        self.estilos = {
+            (nuevo if clave == nombre else clave): valor
+            for clave, valor in self.estilos.items()
+        }
+        if self.estilo_defecto == nombre:
+            self.estilo_defecto = nuevo
+            self._guardar_ajustes()
+        self._guardar_estilos()
+        self._refrescar_estilos(seleccionar=nuevo)
+        self.escribir(f"Style «{nombre}» renamed to «{nuevo}».")
+
+    def borrar_estilo(self):
+        """Borra el estilo elegido en la lista Style."""
+        nombre = self.combo_estilo.get()
+        if nombre not in self.estilos:
+            messagebox.showinfo(
+                "Delete style", "Choose a style in the Style list first.",
+                parent=self.raiz,
+            )
+            return
+        if not messagebox.askyesno(
+            "Delete style", f"Delete the style «{nombre}»?",
+            parent=self.raiz,
+        ):
+            return
+        self.estilos.pop(nombre, None)
+        if self.estilo_defecto == nombre:
+            self.estilo_defecto = ""
+            self._guardar_ajustes()
+        self._guardar_estilos()
+        self._refrescar_estilos()
+        self.combo_estilo.set("")
+        self._actualizar_estilo_defecto()
+        self.escribir(f"Style «{nombre}» deleted.")
+
+    def _aplicar_estilo(self, _evento=None):
+        """Aplica el estilo elegido a la foto del preview."""
+        nombre = self.combo_estilo.get()
+        self._actualizar_estilo_defecto()
+        if nombre not in self.estilos:
+            return
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            return
+        self._antes_de_editar(ruta)
+        self._poner_estilo(ruta, self.estilos[nombre])
+        self._cerrar_historial(ruta)
+        self._guardar_ajustes()
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(f"{Path(ruta).name}: style «{nombre}».")
+
+    def aplicar_a_todas(self):
+        """Copia el estilo de la foto actual a todas las fotos de la lista."""
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            return
+        estilo = self._edicion_para_estilo(ruta)
+        self._antes_de_editar(None)
+        for otra in self.fotos:
+            self._poner_edicion(otra, estilo)
+        self._cerrar_historial(None)
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(f"Style applied to {len(self.fotos)} photo(s).")
+
+    @staticmethod
+    def _tiene_look(datos):
+        """Si la foto tiene filtro, ajustes, efectos o retoque para comparar."""
+        return (
+            datos["filtro"] != "None"
+            or any(datos["ajustes"].values())
+            or any(datos["efectos"].values())
+            or datos["enderezar"] != 0
+            or datos["perspectiva"] != 0
+            or datos["bokeh"] > 0
+            or datos["suavizar_piel"] > 0
+        )
+
+    def _alto_vista(self):
+        """Alto de la caja de la vista previa, según el alto de la ventana.
+
+        Deja la foto fija arriba y reserva espacio abajo para bajar por
+        los controles. Si la ventana es baja, la foto se hace más
+        pequeña.
+        """
+        alto = VISTA_ALTO_MAX
+        caja = getattr(self, "caja_derecha", None)
+        fija = getattr(self, "marco_vista_fija", None)
+        caja_vista = getattr(self, "caja_vista", None)
+        if caja is not None and fija is not None and caja_vista is not None:
+            try:
+                total = caja.winfo_height()
+                extra = fija.winfo_reqheight() - caja_vista.winfo_reqheight()
+            except tk.TclError:
+                return alto
+            if total > 1:
+                libre = total - extra - VISTA_CONTROLES_MIN
+                alto = min(VISTA_ALTO_MAX, max(VISTA_ALTO_MIN, libre))
+        return int(alto)
+
+    def _al_redimensionar_vista(self, _evento=None):
+        """Espera a que termine el cambio de tamaño y reacomoda la vista."""
+        if self._id_ajuste_vista is not None:
+            try:
+                self.raiz.after_cancel(self._id_ajuste_vista)
+            except tk.TclError:
+                pass
+        self._id_ajuste_vista = self.raiz.after(120, self._reajustar_vista)
+
+    def _reajustar_vista(self):
+        """Cambia el alto de la vista previa si cambió el de la ventana."""
+        self._id_ajuste_vista = None
+        if self._alto_vista() != self._alto_vista_actual:
+            self._mostrar_vista()
+
+    def _foto_para_vista(self, ruta):
+        """Abre la foto achicada para la vista previa y guarda la última.
+
+        Así no se vuelve a leer y achicar el archivo en cada movimiento de
+        un deslizador.
+        """
+        try:
+            sello = Path(ruta).stat().st_mtime_ns
+        except OSError:
+            sello = 0
+        base = self._vista_base
+        if base and base[0] == ruta and base[1] == sello:
+            return base[2]
+        imagen = abrir_para_vista(ruta)
+        self._vista_base = (ruta, sello, imagen)
+        return imagen
+
+    def _foto_para_vista_pequena(self, ruta):
+        """Abre la foto al tamaño de la caja de la vista previa.
+
+        Se procesa a esta medida porque la caja es mucho más chica que la
+        foto final: así los efectos cuestan mucho menos. La foto publicada,
+        la exportada y la ventana grande siguen a tamaño completo.
+        """
+        try:
+            sello = Path(ruta).stat().st_mtime_ns
+        except OSError:
+            sello = 0
+        base = self._vista_base_pequena
+        if base and base[0] == ruta and base[1] == sello:
+            return base[2]
+        pequena = self._foto_para_vista(ruta).copy()
+        pequena.thumbnail(
+            (VISTA_PROCESO, VISTA_PROCESO), Image.Resampling.LANCZOS
+        )
+        self._vista_base_pequena = (ruta, sello, pequena)
+        return pequena
+
+    def _ventana_grande_visible(self):
+        """Si la ventana de Adjust & effects está abierta."""
+        ventana = self._ventana_efectos
+        if ventana is None:
+            return False
+        try:
+            return bool(ventana.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _mostrar_vista(self, _evento=None):
+        if self._id_vista is not None:
+            try:
+                self.raiz.after_cancel(self._id_vista)
+            except tk.TclError:
+                pass
+            self._id_vista = None
+        seleccion = self._indices_lista()
+        indice = self._indice_vista()
+        alto_vista = self._alto_vista()
+        self._alto_vista_actual = alto_vista
+        if indice is None:
+            self.lienzo_vista.configure(
+                image="", text="Choose a photo\nto see it here", cursor=""
+            )
+            self.caja_vista.configure(height=alto_vista)
             self.etiqueta_vista.configure(text="No photo")
             self._foto_vista = None
+            self._vista_tam = None
+            self._sincronizar_controles(None)
+            self._actualizar_botones_historial()
+            self._mostrar_vista_grande()
             return
         ruta = self.fotos[indice]
         self._mostrar_texto_foto(ruta)
         if self.var_camara.get():
             self._agregar_camara(ruta)
-        giro_y_espejo = self._transformacion(ruta)
+        datos = self._transformacion(ruta)
+        self._sincronizar_controles(ruta)
+        self._actualizar_botones_historial()
+        mirando_antes = self._mirando_antes and self._tiene_look(datos)
+        parametros = self._parametros_foto(ruta)
+        if mirando_antes:
+            parametros.update(
+                filtro="None", ajustes=None, efectos=None,
+                enderezar=0, perspectiva=0, bokeh=0, suavizar_piel=0,
+            )
         try:
-            with Image.open(ruta) as original:
+            original = self._foto_para_vista(ruta)
+            if self._ventana_grande_visible():
                 imagen = ajustar_imagen(
-                    original, self.var_borde.get(), **giro_y_espejo
+                    original, self.var_borde.get(), **parametros
                 )
-            ancho, alto = imagen.size
-            imagen.thumbnail((VISTA_ANCHO, VISTA_ALTO_MAX), Image.Resampling.LANCZOS)
+                ancho, alto = imagen.size
+                # La ventana grande usa la misma foto ya ajustada, sin repetir.
+                self._pintar_vista_grande(
+                    imagen, ruta, ancho, alto, mirando_antes
+                )
+            else:
+                # La caja de la vista previa es mucho más chica que la foto:
+                # los efectos se aplican a su medida. El tamaño real de la
+                # foto se calcula aparte, sin efectos, para la etiqueta.
+                medidas = dict(parametros)
+                medidas.update(
+                    filtro="None", ajustes=None, efectos=None, enderezar=0,
+                    perspectiva=0, bokeh=0, suavizar_piel=0,
+                )
+                ancho, alto = ajustar_imagen(
+                    original, self.var_borde.get(), **medidas
+                ).size
+                imagen = ajustar_imagen(
+                    self._foto_para_vista_pequena(ruta),
+                    self.var_borde.get(), **parametros,
+                )
+            imagen.thumbnail(
+                (VISTA_ANCHO, max(40, alto_vista - 2)),
+                Image.Resampling.LANCZOS,
+            )
             if self.var_firma.get():
                 imagen = dibujar_firma(
                     imagen, self.entrada_firma.get(), self._posicion(),
                     self._estilo_firma(),
                 )
+            self._vista_tam = imagen.size
             self._foto_vista = ImageTk.PhotoImage(imagen)
-            self.lienzo_vista.configure(image=self._foto_vista, text="")
-            self.caja_vista.configure(
-                height=max(120, min(VISTA_ALTO_MAX, imagen.height + 2))
+            self.lienzo_vista.configure(
+                image=self._foto_vista, text="",
+                cursor="fleur" if datos["zoom"] > 1.0001 else "",
             )
+            self.caja_vista.configure(height=alto_vista)
             marcadas = len(seleccion)
             notas = []
-            if giro_y_espejo["giro"]:
-                notas.append(f"rotated {giro_y_espejo['giro']}°")
-            if giro_y_espejo["voltear"]:
+            if datos["giro"]:
+                notas.append(f"rotated {datos['giro']}°")
+            if datos["voltear"]:
                 notas.append("flipped")
+            if datos["enderezar"]:
+                notas.append(f"straightened {datos['enderezar']:+d}°")
+            if datos["perspectiva"]:
+                notas.append(f"perspective {datos['perspectiva']:+d}")
+            if datos["relacion"] != "Original":
+                notas.append(f"ratio {datos['relacion']}")
+            if datos["bokeh"]:
+                notas.append("bokeh")
+            if datos["suavizar_piel"]:
+                notas.append("skin")
+            if datos["filtro"] != "None":
+                notas.append(f"filter {datos['filtro']}")
+            if datos["zoom"] > 1.0001:
+                notas.append(f"zoom {datos['zoom']:.1f}×")
+            if any(datos["ajustes"].values()) or any(datos["efectos"].values()):
+                notas.append("adjusted")
+            if mirando_antes:
+                notas.append("original")
             self.etiqueta_vista.configure(
                 text=(
                     f"Photo {indice + 1} of {len(self.fotos)}  ·  "
@@ -3912,6 +7949,9 @@ class App:
             self.lienzo_vista.configure(image="", text="Could not open")
             self.etiqueta_vista.configure(text="Could not open the photo")
             self.escribir(f"Could not show {Path(ruta).name}: {error}")
+            self._mensaje_vista_grande(
+                "Could not open", "Could not open the photo"
+            )
 
     def abrir_textos(self):
         """Ventana con los textos guardados."""
@@ -4153,6 +8193,18 @@ class App:
                 pass
         return cliente
 
+    def _plegar_cuenta(self, usuario):
+        """Deja la seccion de cuenta en una linea si ya hay sesion."""
+        self.formulario_cuenta.pack_forget()
+        self.etiqueta_conectada.configure(text=f"Connected as @{usuario}")
+        self.fila_cuenta_conectada.pack(fill="x")
+
+    def _cambiar_cuenta(self):
+        """Vuelve a mostrar el usuario y la contrasena."""
+        self.fila_cuenta_conectada.pack_forget()
+        self.formulario_cuenta.pack(fill="x")
+        self.entrada_usuario.focus_set()
+
     def conectar(self, codigo=""):
         usuario = self.entrada_usuario.get().strip()
         clave = self.entrada_clave.get()
@@ -4204,7 +8256,183 @@ class App:
         self.cuenta = getattr(cliente, "username", "") or nombre
         self._avisar("conectado", self.cuenta)
 
+    def _preguntar_exportacion(self, marcadas):
+        """Pide la calidad del JPG y si exporta solo las fotos marcadas.
+
+        Devuelve (calidad, solo_marcadas), o None si se cancela.
+        """
+        ventana = tk.Toplevel(self.raiz)
+        ventana.title("Export JPG")
+        ventana.configure(bg=FONDO)
+        ventana.transient(self.raiz)
+        ventana.resizable(False, False)
+        marco = tk.Frame(ventana, bg=TARJETA, padx=20, pady=16)
+        marco.pack(padx=14, pady=14)
+        tk.Label(marco, text="Export JPG", bg=TARJETA, fg=TEXTO,
+                 font=(FUENTE, 12, "bold")).pack(anchor="w")
+        tk.Label(
+            marco,
+            text="Choose the quality of the JPG files and which photos to save.",
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 9), justify="left",
+            wraplength=380,
+        ).pack(anchor="w", pady=(4, 0))
+        fila_calidad = tk.Frame(marco, bg=TARJETA)
+        fila_calidad.pack(fill="x", pady=(12, 0))
+        tk.Label(fila_calidad, text="JPG quality", bg=TARJETA, fg=TEXTO,
+                 font=(FUENTE, 9)).pack(side="left")
+        var_calidad = tk.DoubleVar(value=float(self.export_calidad))
+        etiqueta_calidad = tk.Label(
+            fila_calidad, text=str(self.export_calidad), bg=TARJETA, fg=TEXTO,
+            width=4, anchor="e", font=(FUENTE, 9),
+        )
+
+        def cambiar_calidad(_valor=None):
+            valor = _numero_ajuste(var_calidad.get(), 50, 100, 92)
+            etiqueta_calidad.configure(text=str(valor))
+
+        escala = tk.Scale(
+            fila_calidad, from_=50, to=100, resolution=1,
+            orient="horizontal", variable=var_calidad, showvalue=0,
+            length=190, width=12, sliderlength=16, sliderrelief="flat",
+            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+            highlightthickness=0, activebackground=ACENTO_CLARO,
+            command=cambiar_calidad,
+        )
+        escala.pack(side="left", padx=(10, 6))
+        etiqueta_calidad.pack(side="left")
+        var_marcadas = tk.BooleanVar(value=False)
+        casilla = self._casilla(
+            marco,
+            f"Only the marked photos ({marcadas} of {len(self.fotos)})",
+            var_marcadas,
+        )
+        casilla.pack(anchor="w", pady=(10, 0))
+        if not marcadas:
+            casilla.configure(state="disabled")
+        botones = tk.Frame(marco, bg=TARJETA)
+        botones.pack(fill="x", pady=(14, 0))
+        resultado = {"valor": None}
+
+        def aceptar():
+            resultado["valor"] = (
+                _numero_ajuste(var_calidad.get(), 50, 100, 92),
+                bool(var_marcadas.get()) if marcadas else False,
+            )
+            ventana.destroy()
+
+        ttk.Button(
+            botones, text="Cancel", command=ventana.destroy
+        ).pack(side="right")
+        ttk.Button(
+            botones, text="Export…", command=aceptar, style="Acento.TButton"
+        ).pack(side="right", padx=(0, 8))
+        ventana.protocol("WM_DELETE_WINDOW", ventana.destroy)
+        barra_titulo_oscuro(ventana)
+        ventana.update_idletasks()
+        ancho = ventana.winfo_reqwidth()
+        alto = ventana.winfo_reqheight()
+        x = self.raiz.winfo_rootx() + max(
+            0, (self.raiz.winfo_width() - ancho) // 2
+        )
+        y = self.raiz.winfo_rooty() + max(
+            0, (self.raiz.winfo_height() - alto) // 3
+        )
+        x = min(max(0, x), max(0, self.raiz.winfo_screenwidth() - ancho))
+        y = min(max(0, y), max(0, self.raiz.winfo_screenheight() - alto - 40))
+        ventana.geometry(f"+{x}+{y}")
+        try:
+            ventana.grab_set()
+        except tk.TclError:
+            pass
+        ventana.focus_set()
+        self.raiz.wait_window(ventana)
+        return resultado["valor"]
+
     # --------------------------------------------------------------- publicar
+    def exportar_fotos(self):
+        """Guarda las fotos terminadas de la lista como JPG en una carpeta.
+
+        Usa el mismo marco, la misma firma y la misma edición que la
+        publicación: lo que guarda es la foto que se subiría.
+        """
+        if self.ocupado:
+            messagebox.showinfo(
+                "Export",
+                "A post is running. Wait for it to finish, then export.",
+                parent=self.raiz,
+            )
+            return
+        if not self.fotos:
+            messagebox.showinfo("No photos", "Add photos first.")
+            return
+        firma = self.entrada_firma.get().strip() if self.var_firma.get() else ""
+        if self.var_firma.get() and not firma and not self._logo_firma():
+            messagebox.showinfo(
+                "Missing signature",
+                "Type the signature text, choose a logo image or uncheck the box.",
+            )
+            return
+        seleccion = self._indices_lista()
+        opciones = self._preguntar_exportacion(len(seleccion))
+        if opciones is None:
+            return
+        calidad, solo_marcadas = opciones
+        self.export_calidad = calidad
+        self._guardar_ajustes()
+        if solo_marcadas:
+            rutas = [
+                self.fotos[indice] for indice in seleccion
+                if 0 <= indice < len(self.fotos)
+            ]
+        else:
+            rutas = list(self.fotos)
+        if not rutas:
+            messagebox.showinfo(
+                "Export", "Mark at least one photo in the list first.",
+                parent=self.raiz,
+            )
+            return
+        carpeta = filedialog.askdirectory(
+            parent=self.raiz, title="Export photos to a folder"
+        )
+        if not carpeta:
+            return
+        borde = self.var_borde.get()
+        posicion = self._posicion()
+        estilo = self._estilo_firma()
+        # Los controles de Tk se leen aquí; el hilo solo recibe copias.
+        trabajos = [
+            (ruta, dict(self._parametros_foto(ruta))) for ruta in rutas
+        ]
+        self._poner_ocupado(
+            True, f"Exporting {len(trabajos)} photo(s) to {carpeta}..."
+        )
+
+        def tarea():
+            total = len(trabajos)
+            hechas = 0
+            fallidas = 0
+            for numero, (ruta, parametros) in enumerate(trabajos, start=1):
+                nombre = Path(ruta).name
+                self._avisar(
+                    "avance", f"Exporting photo {numero} of {total}: {nombre}"
+                )
+                try:
+                    destino = preparar_foto(
+                        ruta, carpeta, borde, firma, posicion, estilo,
+                        calidad=calidad, **parametros,
+                    )
+                    hechas += 1
+                    self._avisar("log", f"Exported {Path(destino).name}.")
+                except Exception as error:  # noqa: BLE001 - sigue con la siguiente
+                    fallidas += 1
+                    self._avisar(
+                        "log", f"Could not export {nombre}: {error}"
+                    )
+            self._avisar("exportado", (carpeta, hechas, fallidas))
+
+        self._en_hilo(tarea)
+
     def publicar(self, solo_fallidas=False):
         if self.cliente is None:
             messagebox.showinfo("No account", "Press «Connect» first.")
@@ -4236,9 +8464,10 @@ class App:
                 return
         borde = self.var_borde.get()
         firma = self.entrada_firma.get().strip() if self.var_firma.get() else ""
-        if self.var_firma.get() and not firma:
+        if self.var_firma.get() and not firma and not self._logo_firma():
             messagebox.showinfo(
-                "Missing signature", "Type the signature text or uncheck the box."
+                "Missing signature",
+                "Type the signature text, choose a logo image or uncheck the box.",
             )
             return
         posicion = self._posicion()
@@ -4341,11 +8570,13 @@ class App:
         )
         lienzo.pack(fill="both", expand=True)
         try:
+            parametros = self._parametros_foto(fotos[0])
             with Image.open(fotos[0]) as original:
-                imagen = ajustar_imagen(original, borde)
-            if firma:
-                imagen = dibujar_firma(imagen, firma, posicion, estilo)
+                imagen = ajustar_imagen(
+                    original, borde, **parametros
+                )
             imagen.thumbnail((296, 356), Image.Resampling.LANCZOS)
+            imagen = dibujar_firma(imagen, firma, posicion, estilo)
             ventana.foto_revision = ImageTk.PhotoImage(imagen)
             lienzo.configure(image=ventana.foto_revision, text="")
         except (OSError, UnidentifiedImageError, ValueError):
@@ -4528,7 +8759,7 @@ class App:
                 listas.append(
                     preparar_foto(
                         ruta, carpeta, borde, firma, posicion, estilo,
-                        **self._transformacion(ruta),
+                        **self._parametros_foto(ruta),
                     )
                 )
 
@@ -4605,7 +8836,7 @@ class App:
             try:
                 archivo = preparar_foto(
                     ruta, carpeta, borde, firma, posicion, estilo,
-                    **self._transformacion(ruta),
+                    **self._parametros_foto(ruta),
                 )
                 self._avisar("log", f"Posting {nombre}...")
                 if historias:
@@ -4705,7 +8936,7 @@ class App:
                     archivos.append(
                         preparar_foto(
                             ruta, carpeta, borde, firma, posicion, estilo,
-                            **self._transformacion(ruta),
+                            **self._parametros_foto(ruta),
                         )
                     )
                 self._avisar(
@@ -5008,6 +9239,7 @@ class App:
         self._url_version = str(dato.get("url") or URL_RELEASES)
         self._url_instalador = str(dato.get("instalador") or "")
         self._tamano_instalador = int(dato.get("tamano") or 0)
+        self._hash_instalador = limpiar_hash(dato.get("hash"))
         if not self._version_nueva:
             return
         self.escribir(
@@ -5053,6 +9285,23 @@ class App:
             except OSError:
                 pass
             return
+        if not self._hash_instalador:
+            self.escribir(
+                "The release does not publish the SHA256 of the installer. "
+                f"Download it here: {self._url_version}"
+            )
+            messagebox.showinfo(
+                "Update",
+                "The release does not publish the SHA256 of the installer, "
+                "so SnaplyAI did not download it.\n\n"
+                f"Download it from the release page:\n{self._url_version}",
+                parent=self.raiz,
+            )
+            try:
+                os.startfile(self._url_version)
+            except OSError:
+                pass
+            return
         megabytes = self._tamano_instalador // (1024 * 1024)
         tamano = f" ({megabytes} MB)" if megabytes else ""
         if not messagebox.askyesno(
@@ -5071,12 +9320,15 @@ class App:
         destino = Path(tempfile.gettempdir()) / f"SnaplyAI-Setup-{version}.exe"
         threading.Thread(
             target=self._bajar_actualizacion,
-            args=(self._url_instalador, destino, self._tamano_instalador),
+            args=(
+                self._url_instalador, destino, self._tamano_instalador,
+                self._hash_instalador,
+            ),
             daemon=True,
         ).start()
 
-    def _bajar_actualizacion(self, url, destino, tamano):
-        """Baja el instalador a la carpeta temporal y avisa por la cola."""
+    def _bajar_actualizacion(self, url, destino, tamano, esperado=""):
+        """Baja el instalador, lo comprueba con su SHA256 y avisa por la cola."""
         try:
             with requests.get(
                 url, stream=True, timeout=30,
@@ -5101,14 +9353,24 @@ class App:
                                 )
             if tamano and destino.stat().st_size != tamano:
                 raise OSError("The downloaded file is not complete.")
+            calculado = sha256_archivo(destino) if esperado else ""
         except (OSError, requests.exceptions.RequestException) as error:
-            try:
-                destino.unlink(missing_ok=True)
-            except OSError:
-                pass
+            self._borrar_descarga(destino)
             self.cola.put(("actualizacion", ("error", str(error))))
             return
+        if not esperado or calculado != esperado:
+            self._borrar_descarga(destino)
+            self.cola.put(("actualizacion", ("hash", "")))
+            return
         self.cola.put(("actualizacion", ("listo", str(destino))))
+
+    @staticmethod
+    def _borrar_descarga(destino):
+        """Borra el instalador que no se pudo comprobar."""
+        try:
+            Path(destino).unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def _atender_actualizacion(self, dato):
         """Progreso y resultado de bajar el instalador de la versión nueva."""
@@ -5122,6 +9384,9 @@ class App:
         self.boton_actualizar.configure(
             state="normal", text=f"Update to {self._version_nueva}"
         )
+        if clase == "hash":
+            self._error_hash(True)
+            return
         if clase == "error":
             self.estado("The update could not be downloaded.", "#a33")
             self.escribir(f"The update could not be downloaded: {valor}")
@@ -5138,8 +9403,49 @@ class App:
             return
         self._instalar_descargado(ruta)
 
+    def _error_hash(self, borrado):
+        """Avisa de que el instalador no coincide con el SHA256 publicado."""
+        self.estado("The update did not pass the SHA256 check.", "#a33")
+        self.escribir(
+            "The installer does not match the SHA256 hash published in the "
+            "release. It was not installed."
+        )
+        extra = "The file was deleted. " if borrado else ""
+        messagebox.showerror(
+            "Update",
+            "The installer does not match the SHA256 hash published in the "
+            "release. SnaplyAI did not install it.\n\n"
+            f"{extra}Download it again from the release page:\n"
+            f"{self._url_version}",
+            parent=self.raiz,
+        )
+
     def _instalar_descargado(self, ruta):
-        """Abre el instalador de la versión nueva y cierra la app."""
+        """Comprueba el SHA256 y hace la copia antes de abrir el instalador."""
+        try:
+            calculado = sha256_archivo(ruta)
+        except OSError as error:
+            self.estado("The update could not be installed.", "#a33")
+            self.escribir(f"The installer could not be read: {error}")
+            return
+        if not self._hash_instalador or calculado != self._hash_instalador:
+            self._error_hash(False)
+            return
+        self._actualizando = True
+        try:
+            self.boton_actualizar.configure(
+                state="disabled", text="Backing up..."
+            )
+        except (tk.TclError, AttributeError):
+            pass
+        self.estado("Saving a backup of datos...", "#555")
+        if self._copia_haciendo:
+            self._copia_pendiente = Path(ruta)
+            return
+        self._empezar_copia(para_actualizar=ruta)
+
+    def _lanzar_instalador(self, ruta):
+        """Abre el instalador descargado y cierra la app."""
         carpeta = (
             Path(sys.executable).resolve().parent
             if getattr(sys, "frozen", False)
@@ -5182,21 +9488,41 @@ class App:
             if self._version_numero(nombre) <= self._version_numero(VERSION):
                 return
             instalador, tamano = "", 0
+            nombre_instalador, sumas, digest = "", "", ""
             for asset in datos.get("assets") or []:
                 nombre_asset = str(asset.get("name") or "")
-                if (nombre_asset.lower().endswith(".exe")
-                        and "setup" in nombre_asset.lower()):
+                minusculas = nombre_asset.lower()
+                if (minusculas.endswith(".exe")
+                        and "setup" in minusculas):
                     instalador = str(asset.get("browser_download_url") or "")
+                    nombre_instalador = nombre_asset
                     try:
                         tamano = int(asset.get("size") or 0)
                     except (TypeError, ValueError):
                         tamano = 0
-                    break
+                    digest = limpiar_hash(asset.get("digest"))
+                elif minusculas == "sumas.txt":
+                    sumas = str(asset.get("browser_download_url") or "")
+            publicado = sha256_publicado(
+                datos.get("body"), nombre_instalador
+            )
+            if not publicado:
+                publicado = digest
+            if not publicado and sumas and instalador:
+                try:
+                    respuesta = requests.get(sumas, timeout=8)
+                    if respuesta.status_code == 200:
+                        publicado = sha256_publicado(
+                            respuesta.text, nombre_instalador
+                        )
+                except requests.exceptions.RequestException:
+                    pass
             self.cola.put(("version", {
                 "version": nombre.lstrip("vV"),
                 "url": datos.get("html_url") or URL_RELEASES,
                 "instalador": instalador,
                 "tamano": tamano,
+                "hash": publicado,
             }))
 
         threading.Thread(target=consultar, daemon=True).start()
@@ -5208,6 +9534,7 @@ class App:
             self.escribir(dato.strip().splitlines()[-1])
         elif tipo == "conectado":
             self.etiqueta_cuenta.configure(text=f"@{dato}", fg=EXITO, bg="#0f2a22")
+            self._plegar_cuenta(dato)
             self.escribir(f"Session ready: @{dato}")
             self.estado("Connected. Choose your photos and publish.", "#2a7")
         elif tipo == "avance":
@@ -5248,10 +9575,14 @@ class App:
             self.escribir(
                 "SnaplyAI: the AI text of the new photos is ready."
             )
+        elif tipo == "auto_conexion":
+            self._auto_avisar("conexion", str(dato))
         elif tipo == "version":
             self._avisar_version(dato)
         elif tipo == "actualizacion":
             self._atender_actualizacion(dato)
+        elif tipo == "copia":
+            self._atender_copia(dato)
         elif tipo == "publicada":
             ruta, codigo = dato
             self._marcar_publicadas([ruta], codigo)
@@ -5305,6 +9636,7 @@ class App:
                 motivo = "No internet connection. Check the internet, then retry."
             self.escribir(texto)
             self._registrar_fallo({"rutas": list(fotos), "motivo": motivo})
+            self._cambiar_cuenta()
             messagebox.showwarning("Session", texto)
         elif tipo == "error":
             self.estado("The action could not be completed.", "#a33")
@@ -5326,6 +9658,17 @@ class App:
                 self._salir_desde_tray()
         elif tipo == "mostrar":
             self._mostrar_ventana()
+        elif tipo == "exportado":
+            carpeta, hechas, fallidas = dato
+            aviso = f"{hechas} photo(s) exported to {carpeta}."
+            if fallidas:
+                aviso += f" {fallidas} failed."
+            self.escribir(aviso)
+            if fallidas:
+                self.estado(aviso, "#a33")
+            else:
+                self.estado(aviso, "#2a7")
+            messagebox.showinfo("Export", aviso, parent=self.raiz)
         elif tipo == "libre":
             self._poner_ocupado(False)
 
@@ -5572,8 +9915,10 @@ def main():
         argumento for argumento in sys.argv[1:]
         if Path(argumento).suffix.lower() in SUFIJOS
     ]
-    App(raiz, iniciales)
+    app = App(raiz, iniciales)
     barra_titulo_oscuro(raiz)
+    if pedir_bandeja(sys.argv[1:]):
+        raiz.after(300, app._a_tray)
     raiz.mainloop()
 
 

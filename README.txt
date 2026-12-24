@@ -45,6 +45,10 @@ the app opens, it connects by itself with that session: you do not type the
 password again. If Instagram rejects the old session, the app asks for the
 password again.
 
+When the session is ready, the account block folds to one line:
+"Connected as @user", with a "Change account" button. Press the button to
+see the username and password boxes again.
+
 "Remember username" keeps the name for the next time. "Remember password"
 also keeps the password, and the app fills both boxes when it opens. The
 password is saved encrypted for your Windows user, in the file
@@ -59,6 +63,8 @@ You have three ways:
 1. Press "Add photos" and choose one or more files (JPG, PNG, WEBP, BMP).
 2. Drag photos from a folder in Windows and drop them on the photo list or
    on the preview. You can also drop a whole folder.
+   Each photo in the list shows a small thumbnail next to its name. The
+   photo you mark still shows big in the preview on the right.
 3. Press "Choose folder" and pick a folder. The app adds all the photos in
    it and starts watching it.
 4. Press "Add folder" and pick a folder. The app adds all the photos in it
@@ -232,6 +238,11 @@ Under the Backup and Restore buttons there is the box "Minimize to the tray".
 When it is ticked, the minimize button of the window also sends the app to
 the tray.
 
+Next to it there is the box "Start with Windows (minimized to tray)". When it
+is ticked, SnaplyAI opens alone when you start Windows, with the window in
+the tray. The auto post and the weekly backup work even if you do not open
+the window. To open SnaplyAI again, click the icon next to the clock.
+
 Auto post: one photo on the days you pick
 -----------------------------------------
 In the PUBLISH block, tick "Auto post", set the hour and tick the days of the
@@ -244,12 +255,22 @@ as "Publish". The photo goes out alone: the review window does not open.
 
 It posts at the hour you set, with up to 59 minutes of variation, and the
 minute is always the same for that day. It posts one photo at most on each
-ticked day. If the watched folder has no new photo, or the app is closed at
-that time, it does not post that day; "Activity" says when the folder is
-empty. Keep the app open and connected.
+ticked day. If the hour passed while the computer was off or asleep, or the
+app was closed, the photo goes out when you open the app or wake the
+computer, as long as it is still the same day. If the watched folder has no
+new photo at that time, the app waits and posts when a new photo appears
+that day; "Activity" says when the folder is empty.
+
+If the auto post fails (for example, no internet), the day is not marked as
+done. The app shows the failure once, in the red bar and with a Windows
+notification, and tries again every few minutes during that day until the
+photo goes out. If the internet is down when the app opens, the app tries
+the saved session again by itself. "Retry failed" tries at once, and
+"Dismiss" hides the bar. If the session expired, press "Connect".
 
 The line under the days says when the next auto post is, for example "Next
-auto post: Wed 16 Dec, 10:23".
+auto post: Wed 16 Dec, 10:23". When the time of today arrived and the photo
+is still waiting, it says "Auto post: waiting to post today".
 
 
 Delete the last post
@@ -391,6 +412,25 @@ The key stays in "datos/ia/config.json" and the history of the captions in
 Windows profile. SnaplyAI uses the model of CaptionAI if it is already in this
 PC, so you download it only once.
 
+The "Publish" and "Stop" buttons stay fixed at the bottom of the right column,
+always in view, even when the PUBLISH block is below the edit controls.
+
+
+Export the finished photos
+--------------------------
+Press "Export JPG…", at the bottom of the right column, next to
+"Publish". A small window asks the JPG quality (from 50 to 100; 92 at
+first, and the app remembers it) and lets you tick "Only the marked
+photos" to save just the photos you select in the list. Then choose a
+folder. SnaplyAI saves each photo as a JPG in that folder, with the
+border, the signature and the edit of the photo, the same as the post:
+border colour, frame, Polaroid style, background, signature and the
+edit of each photo. The app shows the progress in the status line. A
+photo that fails does not stop the others. At the end, a window says how
+many photos went out. If a photo with the same name is already in the
+folder, the app adds "_1", "_2" and so on.
+
+
 Turn the photo in the preview
 -----------------------------
 Under the preview there are four buttons. They work on the photo you see,
@@ -403,6 +443,164 @@ the one you chose in the list:
 The app posts the photo turned, and the border and the signature follow it.
 The line under the preview says the turn and the mirror of the photo. The
 app keeps them with the draft, so they are there the next time.
+
+Under the rotate buttons there is the "Filter" list. It gives the photo a
+creative look: "B&W", "Sepia", "Warm", "Cool", "Vivid", "Fade", "Drama" or
+"Noir". "None" leaves the photo as it was. The post goes out with the
+filter of the photo, and the white border and the signature stay as
+always. "Reset" also clears the filter. Each photo keeps its own filter
+with the draft.
+
+Press and hold "Before / After", next to the "Filter" list, to see the
+photo without the filter, the bars, the effects, the straighten, the
+retouch and the text for as long as you hold the button. When you let
+go, the edited photo comes back. It is only for looking: the post goes
+out with the edit.
+
+"Reset" puts the photo back as it was: turn, mirror, straighten, filter,
+zoom, bars, effects, text and retouch.
+
+
+Frame the photo in the preview
+------------------------------
+- Zoom: move the bar under the Filter list, from 1x to 3x.
+- Move: drag the photo in the preview with the mouse to choose the part
+  you want.
+- Fit: press "Fit", or double-click the photo, to center it again and
+  take the zoom out.
+
+
+The preview photo stays fixed
+-----------------------------
+The photo of the preview stays at the top of the right column. The
+controls below it, in the "EDIT PHOTO" block, scroll with their own
+bar. So you can move the bars of "Adjust & effects" and see the
+photo at the same time. If the window is low, the photo gets
+smaller and leaves room for the controls.
+
+
+Adjust & effects (panel)
+------------------------
+Press "Adjust & effects" under "Save style" to open the panel. Press it
+again to close it. "Big preview", next to it, opens the same panel in a
+separate window: the photo shows big on the left (up to 900 px wide)
+and the bars on the right. Move the bars there and the photo changes at
+once; the small preview of the main window stays the same. The window
+follows the photo you choose in the list, and "Before / After", Undo,
+Redo, colours, "Apply to all" and the styles work the same. At the
+top of the panel there are "Undo", "Redo", "Before / After",
+"Reset" and "Apply to all" buttons, so you do not need to go back
+to the main window while you edit. Close it with the X: the photo
+keeps its changes.
+
+
+Zoom at 100 % in "Big preview"
+--------------------------------
+Double-click the photo in "Big preview", or press "100%" under it, to
+see the real pixels at 100 %. The photo shows at its real size and you
+can drag it with the mouse to move around it. The line under the photo
+says "100% · drag to move". Press "Fit", or double-click the photo
+again, to see the whole photo again. When you choose another photo, the
+100 % view starts again from the centre.
+
+
+Scroll the controls in "Big preview"
+-------------------------------------
+Put the mouse over the controls on the right of "Big preview" and turn
+the wheel to go up or down. You can also drag the thin bar at the right
+of the controls. All the effects and the local retouch are in the panel.
+
+- Straighten: from -15 to +15 degrees. The app turns the photo a little
+  and trims the corners.
+- Perspective: from -100 to 100. Corrects tilted lines: a positive
+  value makes the top wider; a negative value makes the bottom wider.
+- Aspect ratio: Original, 1:1, 4:5, 5:4, 16:9 or 9:16. With a border,
+  the frame takes that shape and the background fills the empty space;
+  without a border, the photo is cropped to that shape. Each photo
+  keeps its own ratio.
+- Auto light: one press looks at the histogram and moves Brightness
+  and Contrast to stretch the lights and the shadows and centre the
+  light.
+- Brightness, Contrast, Highlights, Shadows, Blacks, Saturation,
+  Vibrance, Temperature, Tint, Hue, Sharpness, Clarity, Dehaze, Noise
+  reduction: from -100 to 100. 0 leaves the photo as it was.
+  Highlights lowers or raises the very light zones; Blacks lifts the
+  blacks (matte look) or deepens them; Vibrance raises the muted
+  colours; Tint moves the colour between green and magenta; Hue turns
+  all the colours round the colour wheel; Clarity gives force to
+  textures; Dehaze takes away the grey veil of foggy or low-light
+  photos (a negative value adds haze); Noise reduction (0 to 100)
+  softens the grain of dark photos and keeps the edges.
+- Vignette, Grain, Glow, Light leak, Split tone, Tilt-shift,
+  Chromatic, Soft focus, Duotone, Dust & scratches, Color pop, Prism,
+  VHS: from 0 to 100. Light leak puts a
+  light in the top right corner; Split tone tints the shadows and the
+  lights with the colours of the "Shadows" and "Lights" buttons under
+  the list (blue and orange at first); Tilt-shift blurs the top and
+  the bottom and keeps the centre sharp; Chromatic separates the red
+  and blue channels at the edges; Soft focus mixes a blurred bright
+  copy; Duotone turns the photo into the two colours of the "Dark"
+  and "Light" buttons (blue and cream at first); Dust & scratches
+  adds specks and lines of an old photo; Color pop keeps only the
+  colour of the "Keep" button (red at first) and turns the rest to
+  black and white; Prism covers the whole photo with diagonal bands of
+  rainbow light; VHS adds sweep lines, colour fringes and noise, like
+  an old video.
+  Press the colour buttons under the effect bars to choose your own
+  colours with the Windows colour window (Shadows, Lights, Dark,
+  Light, Keep and Colour). Each photo keeps its colours, and they go
+  with "Apply to all" and the styles.
+- Local retouch: "Bokeh" (from 0 to 100) blurs the background around
+  the centre and keeps the centre sharp, like a portrait lens.
+  "Smooth skin" softens skin tones and keeps the edges. Both work on
+  your PC, without internet: they use photo filters, not a neural
+  network. "Bokeh" works best when the subject is in the centre of
+  the photo.
+
+Double-click any bar in the panel to send it back to 0.
+
+
+Undo, Redo, Apply to all and styles
+-----------------------------------
+- "Undo" and "Redo", under the Zoom bar, go back and forward in the
+  whole look: the edit of each photo, the border and the frame, the
+  signature, the styles and "Apply to all". One "Undo" after "Apply to
+  all" or after a style brings every photo, the frame and the signature
+  back.
+- "Apply to all" copies the look of the photo you see (filter, zoom,
+  bars, effects and aspect ratio) to every photo in the list in one
+  step. Each photo keeps its own turn, mirror, straighten, perspective
+  and retouch.
+- "Save style" saves the look of the photo with a name, in
+  "datos/estilos.json". It keeps the edit (filter, zoom, bars, effects,
+  colours and aspect ratio), the frame (white border, thickness and
+  Polaroid style), the border colour, the background and the signature
+  (text or image, position, size, font and opacity). Choose it in the
+  "Style" list to give the same look to another photo: it changes the
+  edit of the photo and the border and signature controls, which are
+  shared by all the photos in the list.
+- "Rename" changes the name of the style chosen in the "Style" list.
+  "Delete" removes it.
+- "Default for new photos": choose a style in the "Style" list and tick
+  the box. Every photo you add after that, also from the watched folder,
+  gets that style. Uncheck the box to add new photos with no style.
+- A style saved by an older version only has the edit: it changes the
+  edit and leaves the frame and the signature as they are.
+
+
+Keyboard shortcuts
+------------------
+In the main window and in "Big preview":
+- Ctrl+Z: Undo.
+- Ctrl+Y: Redo.
+- Left arrow: show the previous photo of the list.
+- Right arrow: show the next photo of the list.
+- B, held down: show the original photo, like "Before / After". When you
+  let go of B, the edited photo comes back.
+
+When the cursor is in a text box (the post text, the signature, the
+password), Ctrl+Z, Ctrl+Y and the letters are for the text, and the
+arrows on a slider move the slider.
 
 
 Several photos, one by one
@@ -441,6 +639,18 @@ White border and signature (block 4)
   Consolas or Cursive.
 - Opacity: move the bar from 20% to 100%. With less opacity, the signature
   looks softer.
+- Border colour: choose White, Black, Cream or Grey, or "Custom…" to
+  pick any colour. The app remembers it for the next time.
+- Frame: move the bar from 0% to 100% to make the border thicker.
+- Polaroid style: tick it to add more space below the photo, as a
+  Polaroid.
+- Background: "Border colour" for a plain frame, "Blurred photo" to fill
+  the frame with a blurred copy of the photo, or "Photo colour" to fill
+  it with the colour of the photo.
+- Use my own image as signature: tick the box under the signature text
+  and press "Upload image…" to choose a picture (PNG, JPG, WebP or
+  BMP). The app puts your image in the corner you chose instead of the
+  text. Position, Size and Opacity work the same for the image.
 - The preview shows the border and the signature before you publish.
 - The app remembers these options, the font, the opacity and the signature
   text for the next time. The size starts at Small every time.
@@ -504,9 +714,14 @@ Update SnaplyAI
 When there is a newer version on GitHub, the version at the top of the
 window changes (for example "v2.3 → 2.4") and a button "Update to 2.4"
 appears next to it. Press the button and confirm: the app downloads the
-installer, closes, installs the new version in the same folder and opens
-again. If the installer is an older one, it opens its window: press
-"Install". Your photos, texts and settings stay in the "datos" folder.
+installer, checks its SHA256 against the hash published in the release,
+saves a backup of "datos" in the folder "copias", closes, installs the new
+version in the same folder and opens again. If
+the hash does not match, the app deletes the file and does not install it.
+If the release does not publish the hash, the app does not download the
+installer: it opens the release page so you can download it yourself. If
+the installer is an older one, it opens its window: press "Install". Your
+photos, texts and settings stay in the "datos" folder.
 
 
 One copy at a time
@@ -603,10 +818,23 @@ Backup and Restore
 ------------------
 "Backup" saves the folder "datos" in a .zip file that you choose. The file
 has your account, the session, the hashtag list, the texts and the history of
-posted photos.
+posted photos. It also has the password file: keep the file private.
 
-"Restore" puts a .zip back in "datos". It replaces what you have now, and it
-asks first. Close the app and open it again after a restore.
+SnaplyAI also makes automatic backups of "datos" in the folder "copias",
+next to "datos". It makes one before each update and one every week. It
+keeps the last 3 and deletes the older ones. The files have the same format
+as "Backup", so "Restore" can put them back. Automatic backups do not include
+the local AI model, the logs or the password file, so they are small. After
+making a copy, the app opens the .zip to check that it works. The backup runs
+in the background, so the window does not freeze while it works. "Activity"
+says "Automatic backup saved: ..." when a backup is made. If the backup
+before an update fails, the update does not run.
+
+"Restore" shows the automatic backups with their date and size. You can also
+choose another .zip file. Before it restores, SnaplyAI saves a backup of the
+current "datos" folder in "copias", so the restore can be undone. It replaces
+what you have now, and it asks first. Close the app and open it again after a
+restore. Backups contain your session: keep them private.
 
 
 Activity in a file
@@ -635,7 +863,6 @@ SnaplyAI.exe              The program, to use it without installing.
 README.txt              These instructions.
 LICENSE                 The MIT license of the project.
 logo.png                The logo of the app, with the name SnaplyAI.
-logo_marca.png          The camera and the paper plane, at the top left.
 icono.ico               The icon of the app, in Windows.
 datos/                  Saved user, session, posted photos, hashtags, texts
                         and the activity log. Created when you use it.

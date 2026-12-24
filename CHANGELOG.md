@@ -3,6 +3,169 @@
 What changed in each version of SnaplyAI. The app shows its version at the top
 of the window.
 
+## 2.4 — 2026-12-21
+
+- Automatic backups: SnaplyAI saves a copy of the "datos" folder in the
+  folder "copias", next to "datos". It makes one before each update and
+  one every week, and keeps the last 3. The files are .zip files in the
+  same format as "Backup", so "Restore" opens them. Automatic backups do
+  not include the local AI model, the logs or the password file, and the
+  app opens each .zip after making it to check that it works. The backup
+  runs in a background thread, so the window does not freeze while it
+  works. If the backup before an update fails, the update does not run.
+- "Restore" shows the automatic backups with their date and size, and
+  still lets you choose another .zip file. Before restoring, it saves a
+  backup of the current "datos" folder, so a restore can be undone. The
+  manual "Backup" warns that the file contains the session and the
+  password.
+- New box "Start with Windows (minimized to tray)": SnaplyAI opens with
+  Windows in the tray, so the auto post and the weekly backup work even
+  when the window is closed.
+- Update from the app now checks the SHA256 of the downloaded installer
+  against the hash published in the release notes (or in the SUMAS.txt
+  file, when the release has it). If the hashes do not match, the app
+  deletes the file and does not install it. If the release does not
+  publish the hash, the app does not download the installer and opens the
+  release page instead.
+- Auto post no longer loses a day when the computer is off or asleep, or
+  when the internet fails. If the hour passed while the app was closed or
+  the computer was asleep, the photo goes out when the app opens or the
+  computer wakes, as long as it is still the same day. A failed auto post
+  no longer marks the day as done: the app tries again every few minutes
+  during that day, the red bar and the Windows notification show the
+  failure once, and "Retry failed" tries at once. If the internet is down
+  when the app opens, it tries the saved session again by itself. The line
+  under the days says "Auto post: waiting to post today" while today's
+  photo is still pending.
+- Faster preview: the main window now processes the photo at the size of
+  the preview box (about 432 px) instead of 1080 px, so moving the
+  sliders with several effects is much quicker. "Big preview", the
+  100 % zoom, the published photo and "Export JPG…" keep the full size.
+- Motion blur, Mirror and Poster were removed from the effects list.
+- Undo and Redo now cover the border, the frame, the signature, the
+  styles and "Apply to all". One Undo after "Apply to all" or after a
+  style brings every photo, the frame and the signature back.
+- Prism now covers the whole photo with diagonal bands of rainbow
+  light. Before, it only added a narrow diagonal band in the middle
+  and the rest of the photo stayed without the effect.
+- Double-click any bar in "Adjust & effects" (main window or "Big
+  preview") to send it back to 0: effects, Light and colour bars,
+  Straighten, Perspective, Bokeh and Smooth skin. Undo brings the old
+  value back.
+- "Big preview": the controls panel now shows all the effects. The
+  scroll area used the height of the photo box, so the last effects and
+  the local retouch were cut off and the scroll bar did not move. Now
+  the scroll area has the full height of the panel, and the mouse wheel
+  moves the panel up and down.
+- Zoom at 100 % in "Big preview": double-click the photo, or press
+  "100%" under it, to see the real pixels (1 photo pixel = 1 screen
+  pixel). Drag the photo with the mouse to move around it. Press "Fit"
+  or double-click again to see the whole photo. When you choose another
+  photo, the 100 % view starts again from the centre.
+- Keyboard shortcuts in the main window and in "Big preview": Ctrl+Z
+  (Undo), Ctrl+Y (Redo), Left and Right arrows (previous and next photo
+  of the list) and B held down (Before / After: shows the original
+  photo and returns when you let go). In a text box the keys keep
+  working for the text, and the arrows on a slider move the slider.
+- "Export JPG…", at the bottom of the right column next to "Publish":
+  it saves each photo of the list as a JPG in the folder you choose, with
+  the border, the signature and the edit of the photo, the same as the
+  post. Before the folder, a window asks the JPG quality (50 to 100, 92
+  at first; the app remembers it) and has "Only the marked photos" to
+  save just the photos selected in the list. It shows the progress in
+  the status line and, at the end, how many photos went out. If a photo
+  with the same name is already in the folder, it adds "_1", "_2" and so
+  on.
+- Creative filters in the PREVIEW block: a "Filter" list under the rotate
+  buttons (B&W, Sepia, Warm, Cool, Vivid, Fade, Drama, Noir) changes the
+  look of the photo of the preview. The post carries the filter, and the
+  white border and the signature stay as always. "Reset" puts the photo
+  and the filter back. Each photo keeps its own filter in the draft, also
+  for auto post and one photo per post.
+- Before / After: press and hold the "Before / After" button next to
+  Filter to see the original photo, without the filter, while you hold
+  it. When you let go, the photo with the filter comes back. It only
+  changes the preview.
+- Framing: a "Zoom" bar (1× to 3×) and drag the photo in the preview to
+  move it. Double-click the photo, or press "Fit", to center it again.
+- "Adjust & effects ▸" opens the panel under "Save style":
+  Straighten (-15° to +15°), Perspective (-100 to 100), Aspect
+  ratio (Original, 1:1, 4:5, 5:4, 16:9, 9:16), "Auto light" (sets Brightness
+  and Contrast from the histogram), fourteen bars for light and
+  colour (Brightness, Contrast, Highlights, Shadows, Blacks,
+  Saturation, Vibrance, Temperature, Tint, Hue, Sharpness, Clarity,
+  Dehaze, Noise reduction), thirteen effects (Vignette, Grain, Glow,
+  Light leak, Split tone, Tilt-shift, Chromatic, Soft focus, Duotone,
+  Dust & scratches, Color pop, Prism, VHS) and "Local retouch": Bokeh
+  and Smooth skin. All of them work
+  on your PC, without internet.
+- "Undo" and "Redo", under the Zoom bar: one step back or forward in the
+  edit of the photos, the border, the frame, the signature, the styles
+  and "Apply to all".
+- "Apply to all" copies the look (filter, zoom, bars, effects and
+  aspect ratio) to every photo in the list, in one step of Undo. Each
+  photo keeps its own turn, mirror, straighten, perspective and retouch.
+- "Style" list and "Save style": save the look of a photo with a name, in
+  "datos/estilos.json", and give it to other photos. A style now keeps
+  also the frame (white border, thickness, Polaroid style), the border
+  colour, the background and the signature (text or image, position,
+  size, font and opacity). New "Rename" and "Delete" buttons to change
+  the name of a style or remove it, and "Default for new photos": tick
+  it to give the chosen style to every photo you add later, also from
+  the watched folder. Styles saved by older versions only change the
+  edit.
+- Border and signature: border colour (list or "Custom…"), frame from 0%
+  to 100%, Polaroid style (more space below), background of the square
+  frame (border colour, blurred photo or the colour of the photo) and a
+  signature with your own image: tick "Use my own image as signature"
+  and press "Upload image…" (PNG, JPG, WebP or BMP).
+- The preview photo stays fixed at the top of the PREVIEW block. The
+  edit controls, in the "EDIT PHOTO" block, and the "Adjust & effects"
+  panel scroll below it with their own bar, so you see the photo while
+  you move the bars. In a low window the photo gets smaller to leave
+  room for the controls.
+- "Local retouch" works on your PC, without internet: Bokeh (from 0 to
+  100) blurs the background around the centre and keeps the centre
+  sharp, like a portrait lens; Smooth skin softens skin tones and keeps
+  the edges. Both use photo filters, not a neural network. Bokeh works
+  best when the subject is in the centre of the photo.
+
+- Photo list with thumbnails: each photo in the list shows a small
+  picture of it next to the name, so you know which photo it is without
+  clicking. The photo you mark still shows big in the preview on the
+  right. Drag photos from Windows Explorer and drop them on the list or
+  on the preview to add them (also a whole folder).
+- Your account folds to one line when there is a session: "Connected as
+  @user" with a "Change account" button. The button shows the username
+  and password form again (also when Instagram closes the session).
+- The "Publish" and "Stop" buttons stay fixed at the bottom of the right
+  column, always in view, without scrolling down to the PUBLISH block.
+
+- The preview works on a reduced copy of the photo (1080 px on the long
+  side) and keeps it while you move the bars: the preview answers fast
+  also with big photos. Auto light looks at the photo without the frame.
+  Brightness at +100 doubles the light, so Auto light also centres dark
+  photos.
+- Effect colours: the colour buttons under the effect bars — Shadows
+  and Lights for Split tone, Dark and Light for Duotone, Keep for
+  Color pop, Colour for Light leak — open the Windows colour window to
+  pick your own colours instead of the fixed ones. Each photo keeps
+  its colours in the draft and in Undo, and they go with "Apply to
+  all" and the styles.
+- New bars and effects: Hue, Dehaze and Noise reduction next to the
+  other bars; Color pop, Prism and VHS
+  under Dust & scratches. All of them work on your PC, without
+  internet, with Undo, styles and "Apply to all".
+- "Big preview", next to "Adjust & effects", opens the panel in a
+  separate window with the photo big on the left (up to 900 px wide)
+  and the bars on the right. Both previews change at the same time and
+  the big window follows the photo you choose in the list. Undo,
+  Redo, Before / After, Reset and Apply to all sit at the top of the
+  panel, so you can edit without going back to the main window.
+- Aspect ratio: new 5:4 and 16:9 shapes in the list (Original, 1:1, 4:5,
+  5:4, 16:9, 9:16). They work with and without a border, and each photo
+  keeps its own ratio.
+
 ## 2.3 — 2026-12-21
 
 - New "Auto post" in the PUBLISH block: tick the days of the week and an
