@@ -38,15 +38,17 @@ EFECTOS_ESPERADOS = [
     "color_pop", "prisma", "vhs",
 ]
 AJUSTES_ESPERADOS = [
-    "brillo", "contraste", "luces", "sombras", "negros", "saturacion",
-    "vibrance", "temperatura", "tinte", "matiz", "nitidez", "claridad",
-    "dehaze", "ruido",
+    "exposicion", "brillo", "contraste", "luces", "blancos", "sombras",
+    "negros", "saturacion", "vibrance", "temperatura", "tinte", "matiz",
+    "nitidez", "textura", "mascara_enfoque", "claridad", "dehaze",
+    "ruido_color", "ruido",
 ]
 CLAVES_EDICION = {
     "giro", "voltear", "enderezar", "perspectiva", "relacion", "filtro",
-    "zoom", "centro_x", "centro_y", "ajustes", "efectos", "tono_sombras",
-    "tono_luces", "duo_negro", "duo_claro", "pop_color", "fuga_color",
-    "bokeh", "suavizar_piel",
+    "zoom", "centro_x", "centro_y", "preset", "intensidad_preset",
+    "bn_mezcla", "mezclador", "gradacion", "punto_color", "ajustes",
+    "efectos", "tono_sombras", "tono_luces", "duo_negro", "duo_claro",
+    "pop_color", "fuga_color", "bokeh", "suavizar_piel",
 }
 CLAVES_MARCO = {
     "borde_blanco", "borde_color", "borde_grosor", "polaroid", "fondo",
@@ -167,11 +169,11 @@ class PruebaEfectos(unittest.TestCase):
 
 
 class PruebaAjustes(unittest.TestCase):
-    """Los 14 ajustes de luz y color."""
+    """Los 19 ajustes de luz y color."""
 
     def test_lista_de_ajustes(self):
         self.assertEqual(list(pi.AJUSTES_DEFECTO), AJUSTES_ESPERADOS)
-        self.assertEqual(len(pi.AJUSTES_DEFECTO), 14)
+        self.assertEqual(len(pi.AJUSTES_DEFECTO), 19)
 
     def test_todo_en_cero_deja_la_foto_igual(self):
         imagen = foto_prueba()
@@ -195,8 +197,8 @@ class PruebaAjustes(unittest.TestCase):
         for clave in AJUSTES_ESPERADOS:
             with self.subTest(ajuste=clave, valor=-60):
                 salida = pi.aplicar_ajustes(imagen, {clave: -60})
-                if clave == "ruido":
-                    # Quitar ruido solo funciona hacia la derecha.
+                if clave in ("ruido", "ruido_color", "mascara_enfoque"):
+                    # Quitar ruido y el enfoque solo funcionan hacia la derecha.
                     self.assertEqual(bytes_de(salida), base)
                 else:
                     self.assertNotEqual(bytes_de(salida), base)
@@ -225,6 +227,680 @@ class PruebaAjustes(unittest.TestCase):
         self.assertLessEqual(brillo, 100)
         self.assertGreaterEqual(contraste, -100)
         self.assertLessEqual(contraste, 100)
+
+
+class PruebaPresets(unittest.TestCase):
+    """Presets: looks listos, grupos, favoritos e intensidad (0 a 200 %)."""
+
+    def test_tabla_de_presets(self):
+        self.assertEqual(len(pi.PRESETS), 24)
+        self.assertEqual(
+            list(pi.PRESETS_GRUPOS),
+            ["Colour", "Film", "B&W", "Landscape", "Portrait", "Style"],
+        )
+        for nombre, datos in pi.PRESETS.items():
+            with self.subTest(preset=nombre):
+                self.assertIn(datos["grupo"], pi.PRESETS_GRUPOS)
+                for clave, valor in (datos.get("ajustes") or {}).items():
+                    self.assertIn(clave, pi.AJUSTES_DEFECTO)
+                    self.assertGreaterEqual(valor, -100)
+                    self.assertLessEqual(valor, 100)
+                for clave, valor in (datos.get("efectos") or {}).items():
+                    self.assertIn(clave, pi.EFECTOS_DEFECTO)
+                    self.assertGreaterEqual(valor, 0)
+                    self.assertLessEqual(valor, 100)
+                filtro = datos.get("filtro", "")
+                self.assertTrue(filtro == "" or filtro in pi.FILTROS)
+                for campo, valor in (datos.get("bn") or {}).items():
+                    self.assertIn(campo, ("rojo", "azul"))
+                    self.assertGreaterEqual(valor, -100)
+                    self.assertLessEqual(valor, 100)
+        for grupo in pi.PRESETS_GRUPOS:
+            self.assertTrue(
+                any(d["grupo"] == grupo for d in pi.PRESETS.values())
+            )
+
+    def test_preset_valido_y_valores_seguros(self):
+        self.assertEqual(pi.preset_valido("Warm Glow"), "Warm Glow")
+        self.assertEqual(pi.preset_valido(" No existe "), "")
+        self.assertEqual(pi.preset_valido(None), "")
+        self.assertEqual(
+            pi.normalizar_edicion({"preset": "Warm Glow"})["preset"],
+            "Warm Glow",
+        )
+        self.assertEqual(
+            pi.normalizar_edicion({"preset": "Nope"})["preset"], ""
+        )
+        self.assertEqual(pi.normalizar_edicion({})["intensidad_preset"], 100)
+        self.assertEqual(
+            pi.normalizar_edicion({"intensidad_preset": 999})[
+                "intensidad_preset"
+            ],
+            200,
+        )
+        self.assertEqual(
+            pi.normalizar_edicion({"intensidad_preset": -5})[
+                "intensidad_preset"
+            ],
+            0,
+        )
+
+    def test_cada_preset_cambia_la_foto(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        for nombre in pi.PRESETS:
+            with self.subTest(preset=nombre):
+                salida = pi.ajustar_imagen(
+                    imagen, False, preset=nombre, intensidad_preset=100
+                )
+                self.assertEqual(salida.mode, "RGB")
+                self.assertEqual(salida.size, imagen.size)
+                self.assertNotEqual(bytes_de(salida), base)
+
+    def test_intensidad_cero_deja_la_foto_igual(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        for nombre in ("Warm Glow", "High Contrast B&W", "Noir Drama"):
+            with self.subTest(preset=nombre):
+                salida = pi.ajustar_imagen(
+                    imagen, False, preset=nombre, intensidad_preset=0
+                )
+                self.assertEqual(bytes_de(salida), base)
+
+    def test_la_intensidad_se_suma_a_los_deslizadores(self):
+        filtro, fuerza, ajustes, efectos, _br, _ba = pi.componer_preset(
+            {"contraste": 10}, {"vineta": 5}, "None", "Warm Glow", 200
+        )
+        self.assertEqual(filtro, "None")
+        self.assertEqual(fuerza, 1.0)
+        self.assertEqual(ajustes["contraste"], 26)
+        self.assertEqual(ajustes["exposicion"], 12)
+        self.assertEqual(efectos["vineta"], 21)
+        self.assertEqual(efectos["grano"], 12)
+        # Preset que no existe: los deslizadores quedan igual.
+        _f, _fu, ajustes, efectos, _br, _ba = pi.componer_preset(
+            {"contraste": 1}, {}, "Warm", "No existe", 200
+        )
+        self.assertEqual(ajustes["contraste"], 1)
+        self.assertEqual(efectos["grano"], 0)
+        # Los valores se quedan dentro de su rango.
+        _f, _fu, ajustes, efectos, _br, _ba = pi.componer_preset(
+            {"contraste": 95}, {}, "None", "High Contrast B&W", 200
+        )
+        self.assertEqual(ajustes["contraste"], 100)
+
+    def test_preset_en_blanco_y_negro(self):
+        filtro, fuerza, ajustes, efectos, rojo, azul = pi.componer_preset(
+            {}, {}, "None", "High Contrast B&W", 50
+        )
+        self.assertEqual(filtro, "B&W")
+        self.assertAlmostEqual(fuerza, 0.5)
+        self.assertEqual(rojo, 12)
+        self.assertEqual(azul, -6)
+        self.assertEqual(ajustes["contraste"], 12)
+        self.assertEqual(efectos["grano"], 5)
+        # Si el usuario ya eligio un filtro, se queda el suyo.
+        filtro, fuerza, *_ = pi.componer_preset(
+            {}, {}, "Sepia", "High Contrast B&W", 100
+        )
+        self.assertEqual(filtro, "Sepia")
+        self.assertEqual(fuerza, 1.0)
+        imagen = foto_prueba()
+        gris = pi.ajustar_imagen(
+            imagen, False, preset="High Contrast B&W", intensidad_preset=100
+        )
+        canal_r, canal_g, canal_b = gris.split()
+        self.assertEqual(bytes_de(canal_r), bytes_de(canal_g))
+        self.assertEqual(bytes_de(canal_g), bytes_de(canal_b))
+
+
+class PruebaFiltroBN(unittest.TestCase):
+    """Blanco y negro con mezclador de canales y filtro a medias."""
+
+    def test_mezcla_de_canales_cambia_el_blanco_y_negro(self):
+        imagen = foto_prueba()
+        base = bytes_de(pi.aplicar_filtro(imagen, "B&W"))
+        con_mezcla = pi.aplicar_filtro(imagen, "B&W", 60, -20)
+        self.assertNotEqual(bytes_de(con_mezcla), base)
+        canal_r, canal_g, canal_b = con_mezcla.split()
+        self.assertEqual(bytes_de(canal_r), bytes_de(canal_g))
+        self.assertEqual(bytes_de(canal_r), bytes_de(canal_b))
+        self.assertEqual(
+            bytes_de(pi.aplicar_filtro(imagen, "B&W", 0, 0)), base
+        )
+
+    def test_rojo_y_azul_pesan_mas(self):
+        rojo = Image.new("RGB", (8, 8), (220, 20, 20))
+        azul = Image.new("RGB", (8, 8), (20, 20, 220))
+        neutro = pi.aplicar_filtro(rojo, "B&W", 0, 0).getpixel((0, 0))[0]
+        mas_rojo = pi.aplicar_filtro(rojo, "B&W", 100, 0).getpixel((0, 0))[0]
+        self.assertGreater(mas_rojo, neutro)
+        neutro_azul = pi.aplicar_filtro(azul, "B&W", 0, 0).getpixel((0, 0))[0]
+        mas_azul = pi.aplicar_filtro(azul, "B&W", 0, 100).getpixel((0, 0))[0]
+        self.assertGreater(mas_azul, neutro_azul)
+        self.assertEqual(
+            bytes_de(pi.aplicar_filtro(rojo, "B&W", 100, 0)),
+            bytes_de(pi.aplicar_filtro(rojo, "B&W", 500, 0)),
+        )
+
+    def test_filtro_a_medias_y_sin_filtro(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        self.assertEqual(
+            bytes_de(pi.aplicar_filtro(imagen, "B&W", fuerza=0)), base
+        )
+        self.assertEqual(bytes_de(pi.aplicar_filtro(imagen, "None")), base)
+        self.assertEqual(bytes_de(pi.aplicar_filtro(imagen, "No existe")), base)
+        self.assertEqual(
+            bytes_de(pi.aplicar_filtro(imagen, "No existe", fuerza=0.5)),
+            base,
+        )
+        self.assertEqual(
+            bytes_de(pi.aplicar_filtro(imagen, "B&W", fuerza="mal")),
+            bytes_de(pi.aplicar_filtro(imagen, "B&W")),
+        )
+        entero = pi.aplicar_filtro(imagen, "Sepia")
+        medio = pi.aplicar_filtro(imagen, "Sepia", fuerza=0.5)
+        self.assertNotEqual(bytes_de(medio), bytes_de(entero))
+        self.assertNotEqual(bytes_de(medio), base)
+
+
+class PruebaColorNuevo(unittest.TestCase):
+    """Mezclador de 8 colores, graduacion de 3 vias y Point colour."""
+
+    def test_mezclador_ocho_colores(self):
+        self.assertEqual(len(pi.COLORES_MEZCLA), 8)
+        self.assertEqual(
+            list(pi.normalizar_edicion({})["mezclador"]),
+            [clave for clave, _texto, _centro in pi.COLORES_MEZCLA],
+        )
+        for _clave, _texto, centro in pi.COLORES_MEZCLA:
+            self.assertTrue(0 <= centro < 256)
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        self.assertEqual(bytes_de(pi.aplicar_mezclador(imagen, None)), base)
+        self.assertEqual(bytes_de(pi.aplicar_mezclador(imagen, {})), base)
+        self.assertEqual(
+            bytes_de(pi.aplicar_mezclador(
+                imagen, pi.normalizar_edicion({})["mezclador"]
+            )),
+            base,
+        )
+
+    def test_cada_color_del_mezclador_cambia_su_muestra(self):
+        for clave, _texto, centro in pi.COLORES_MEZCLA:
+            muestra = Image.new(
+                "HSV", (12, 12), (centro, 190, 190)
+            ).convert("RGB")
+            base = bytes_de(muestra)
+            for campo in ("tono", "saturacion", "luminancia"):
+                with self.subTest(color=clave, campo=campo):
+                    salida = pi.aplicar_mezclador(
+                        muestra, {clave: {campo: 60}}
+                    )
+                    self.assertEqual(salida.mode, "RGB")
+                    self.assertEqual(salida.size, muestra.size)
+                    self.assertNotEqual(bytes_de(salida), base)
+        # Valores fuera de rango y basura.
+        muestra = Image.new("HSV", (12, 12), (170, 190, 190)).convert("RGB")
+        tope = bytes_de(pi.aplicar_mezclador(
+            muestra, {"azul": {"saturacion": 100}}
+        ))
+        self.assertEqual(
+            bytes_de(pi.aplicar_mezclador(
+                muestra, {"azul": {"saturacion": 900}}
+            )),
+            tope,
+        )
+        self.assertEqual(
+            bytes_de(pi.aplicar_mezclador(
+                muestra, {"azul": {"saturacion": "mal"}}
+            )),
+            bytes_de(muestra),
+        )
+
+    def test_graduacion_de_tres_vias(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        self.assertEqual(bytes_de(pi.aplicar_gradacion(imagen, None)), base)
+        self.assertEqual(bytes_de(pi.aplicar_gradacion(imagen, {})), base)
+        self.assertEqual(
+            bytes_de(pi.aplicar_gradacion(imagen, {"fuerza_sombras": 0})), base
+        )
+        for zona, _texto, fuerza in pi.ZONAS_GRADACION:
+            with self.subTest(zona=zona):
+                salida = pi.aplicar_gradacion(imagen, {fuerza: 60})
+                self.assertEqual(salida.mode, "RGB")
+                self.assertNotEqual(bytes_de(salida), base)
+        # Cada zona trabaja en su parte de la luz y casi no toca las otras.
+        oscuro = Image.new("RGB", (8, 8), (30, 30, 30))
+        medio = Image.new("RGB", (8, 8), (128, 128, 128))
+        claro = Image.new("RGB", (8, 8), (225, 225, 225))
+
+        def diferencia(a, b):
+            return max(
+                abs(x - y) for x, y in zip(a.tobytes(), b.tobytes())
+            )
+
+        self.assertNotEqual(
+            bytes_de(pi.aplicar_gradacion(oscuro, {"fuerza_sombras": 60})),
+            bytes_de(oscuro),
+        )
+        self.assertNotEqual(
+            bytes_de(pi.aplicar_gradacion(medio, {"fuerza_medios": 60})),
+            bytes_de(medio),
+        )
+        self.assertNotEqual(
+            bytes_de(pi.aplicar_gradacion(claro, {"fuerza_luces": 60})),
+            bytes_de(claro),
+        )
+        self.assertLessEqual(
+            diferencia(
+                pi.aplicar_gradacion(claro, {"fuerza_sombras": 60}), claro
+            ),
+            2,
+        )
+        self.assertLessEqual(
+            diferencia(
+                pi.aplicar_gradacion(oscuro, {"fuerza_luces": 60}), oscuro
+            ),
+            2,
+        )
+        # Un color gris no cambia la foto (solo el redondeo de 1 nivel).
+        gris = {
+            "fuerza_sombras": 80, "fuerza_medios": 80, "fuerza_luces": 80,
+            "sombras": "#808080", "medios": "#808080", "luces": "#808080",
+        }
+        salida = pi.aplicar_gradacion(imagen, gris)
+        self.assertLessEqual(
+            max(abs(a - b) for a, b in zip(salida.tobytes(), imagen.tobytes())),
+            1,
+        )
+        tope = bytes_de(pi.aplicar_gradacion(imagen, {"fuerza_luces": 100}))
+        self.assertEqual(
+            bytes_de(pi.aplicar_gradacion(imagen, {"fuerza_luces": 900})),
+            tope,
+        )
+
+    def test_punto_color(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        self.assertEqual(bytes_de(pi.aplicar_punto_color(imagen, None)), base)
+        self.assertEqual(bytes_de(pi.aplicar_punto_color(imagen, {})), base)
+        # Sin color elegido no hace nada.
+        self.assertEqual(
+            bytes_de(pi.aplicar_punto_color(imagen, {"saturacion": -100})), base
+        )
+        self.assertEqual(
+            bytes_de(pi.aplicar_punto_color(
+                imagen, {"color": "rojo", "saturacion": 50}
+            )),
+            base,
+        )
+        self.assertEqual(
+            bytes_de(pi.aplicar_punto_color(
+                imagen, {"color": "#ff0000", "saturacion": 0}
+            )),
+            base,
+        )
+        muestra = Image.new("HSV", (12, 12), (170, 200, 180)).convert("RGB")
+        mbase = bytes_de(muestra)
+        for campo in ("tono", "saturacion", "luminancia"):
+            with self.subTest(campo=campo):
+                salida = pi.aplicar_punto_color(
+                    muestra, {"color": "#2a6fd9", campo: 60}
+                )
+                self.assertEqual(salida.mode, "RGB")
+                self.assertNotEqual(bytes_de(salida), mbase)
+        # Un color lejano al de la muestra no la cambia.
+        self.assertEqual(
+            bytes_de(pi.aplicar_punto_color(
+                muestra, {"color": "#d94f3a", "saturacion": 60}
+            )),
+            mbase,
+        )
+        tope = bytes_de(pi.aplicar_punto_color(
+            muestra, {"color": "#2a6fd9", "saturacion": 100}
+        ))
+        self.assertEqual(
+            bytes_de(pi.aplicar_punto_color(
+                muestra, {"color": "#2a6fd9", "saturacion": 900}
+            )),
+            tope,
+        )
+
+    def test_balance_de_blancos_desde_gris(self):
+        self.assertEqual(pi._balance_desde_color(128, 128, 128), (0, 0))
+        for color in ((150, 140, 110), (110, 130, 150), (140, 140, 120)):
+            with self.subTest(color=color):
+                temperatura, tinte = pi._balance_desde_color(*color)
+                self.assertGreaterEqual(temperatura, -100)
+                self.assertLessEqual(temperatura, 100)
+                self.assertGreaterEqual(tinte, -100)
+                self.assertLessEqual(tinte, 100)
+                plano = Image.new("RGB", (8, 8), color)
+                salida = pi.aplicar_ajustes(
+                    plano, {"temperatura": temperatura, "tinte": tinte}
+                ).getpixel((0, 0))
+                self.assertLess(
+                    max(salida) - min(salida), max(color) - min(color)
+                )
+
+
+class PruebaOkLch(unittest.TestCase):
+    """sRGB a OkLCh y su uso en vibrance y Point Colour."""
+
+    def test_valores_conocidos(self):
+        # Valores de OkLCh para los primarios y los grises.
+        casos = (
+            ((255, 0, 0), 0.6280, 0.2577, 29.23),
+            ((0, 255, 0), 0.8664, 0.2948, 142.50),
+            ((0, 0, 255), 0.4520, 0.3132, 264.05),
+        )
+        for color, luz, croma, tono in casos:
+            with self.subTest(color=color):
+                l, c, h = pi._rgb_a_oklch(*color)
+                self.assertAlmostEqual(l, luz, delta=0.001)
+                self.assertAlmostEqual(c, croma, delta=0.001)
+                self.assertAlmostEqual(h, tono, delta=0.1)
+        blanco = pi._rgb_a_oklch(255, 255, 255)
+        self.assertAlmostEqual(blanco[0], 1.0, delta=0.001)
+        self.assertLess(blanco[1], 0.001)
+        negro = pi._rgb_a_oklch(0, 0, 0)
+        self.assertLess(negro[0], 0.001)
+        self.assertLess(negro[1], 0.001)
+        gris = pi._rgb_a_oklch(128, 128, 128)
+        self.assertLess(gris[1], 0.001)
+        self.assertGreater(gris[0], 0.55)
+        self.assertLess(gris[0], 0.65)
+        # Mas luz, mas claro.
+        luces = [pi._rgb_a_oklch(n, n, n)[0] for n in (0, 64, 128, 192, 255)]
+        self.assertEqual(luces, sorted(luces))
+
+    def test_ida_y_vuelta(self):
+        for r in (0, 51, 102, 153, 204, 255):
+            for g in (0, 51, 102, 153, 204, 255):
+                for b in (0, 51, 102, 153, 204, 255):
+                    with self.subTest(color=(r, g, b)):
+                        luz, croma, tono = pi._rgb_a_oklch(r, g, b)
+                        for canal, vuelta in zip(
+                            (r, g, b), pi._oklch_a_rgb(luz, croma, tono)
+                        ):
+                            self.assertLessEqual(abs(canal - vuelta), 1)
+
+    def test_vibrance_sube_los_colores_apagados(self):
+        apagado = Image.new("RGB", (8, 8), (120, 112, 105))
+        vivo = Image.new("RGB", (8, 8), (230, 60, 40))
+        luz, croma, tono = pi._rgb_a_oklch(120, 112, 105)
+        salida = pi.aplicar_ajustes(apagado, {"vibrance": 60})
+        l2, c2, h2 = pi._rgb_a_oklch(*salida.getpixel((4, 4)))
+        self.assertGreater(c2, croma * 1.4)
+        self.assertAlmostEqual(l2, luz, delta=0.02)
+        self.assertLess(abs(h2 - tono), 4.0)
+        # Un color ya vivo gana menos color que uno apagado.
+        _, c_vivo, _ = pi._rgb_a_oklch(230, 60, 40)
+        sal_vivo = pi.aplicar_ajustes(vivo, {"vibrance": 60})
+        _, c_vivo2, _ = pi._rgb_a_oklch(*sal_vivo.getpixel((4, 4)))
+        self.assertGreater(c_vivo2, c_vivo)
+        self.assertLess(c_vivo2 / c_vivo, c2 / croma)
+
+    def test_vibrance_baja_el_color(self):
+        color = Image.new("RGB", (8, 8), (42, 111, 217))
+        luz, croma, _ = pi._rgb_a_oklch(42, 111, 217)
+        salida = pi.aplicar_ajustes(color, {"vibrance": -100})
+        l2, c2, _ = pi._rgb_a_oklch(*salida.getpixel((4, 4)))
+        self.assertAlmostEqual(c2 / croma, 0.45, delta=0.05)
+        self.assertAlmostEqual(l2, luz, delta=0.02)
+
+    def test_vibrance_cuida_la_piel(self):
+        piel = Image.new("RGB", (8, 8), (220, 170, 140))
+        self.assertEqual(pi._mascara_piel(piel).getextrema(), (255, 255))
+        _, c_piel, _ = pi._rgb_a_oklch(220, 170, 140)
+        viva = piel.filter(pi._lut_vibrance(60)).getpixel((4, 4))
+        _, c_viva, _ = pi._rgb_a_oklch(*viva)
+        salida = pi.aplicar_ajustes(piel, {"vibrance": 60})
+        _, c_sal, _ = pi._rgb_a_oklch(*salida.getpixel((4, 4)))
+        self.assertGreater(c_sal, c_piel)
+        # En la piel el cambio queda en un 40 % del cambio normal.
+        self.assertAlmostEqual(
+            (c_sal - c_piel) / (c_viva - c_piel), 0.4, delta=0.05
+        )
+
+    def test_vibrance_no_toca_grises(self):
+        gris = Image.new("RGB", (8, 8), (128, 128, 128))
+        for valor in (80, -80):
+            with self.subTest(vibrance=valor):
+                self.assertEqual(
+                    bytes_de(pi.aplicar_ajustes(gris, {"vibrance": valor})),
+                    bytes_de(gris),
+                )
+
+    def test_punto_color_en_oklch(self):
+        base = Image.new("RGB", (8, 8), (42, 111, 217))
+        luz, croma, tono = pi._rgb_a_oklch(42, 111, 217)
+        # Saturacion: cambia la croma y deja la luz y el tono.
+        salida = pi.aplicar_punto_color(
+            base, {"color": "#2a6fd9", "saturacion": -60}
+        )
+        l2, c2, h2 = pi._rgb_a_oklch(*salida.getpixel((4, 4)))
+        self.assertAlmostEqual(l2, luz, delta=0.02)
+        self.assertAlmostEqual(c2 / croma, 0.4, delta=0.05)
+        self.assertLess(abs(h2 - tono), 3.0)
+        # Tono: gira unos 21 grados con +50 y conserva la luz.
+        salida = pi.aplicar_punto_color(
+            base, {"color": "#2a6fd9", "tono": 50}
+        )
+        l3, _, h3 = pi._rgb_a_oklch(*salida.getpixel((4, 4)))
+        self.assertAlmostEqual((h3 - tono) % 360, 21.0, delta=1.0)
+        self.assertAlmostEqual(l3, luz, delta=0.02)
+        # Luminancia: sube o baja la luz y conserva el tono.
+        for valor, factor in ((50, 1.2), (-50, 0.7)):
+            with self.subTest(luminancia=valor):
+                salida = pi.aplicar_punto_color(
+                    base, {"color": "#2a6fd9", "luminancia": valor}
+                )
+                l4, _, h4 = pi._rgb_a_oklch(*salida.getpixel((4, 4)))
+                self.assertAlmostEqual(l4, luz * factor, delta=0.03)
+                self.assertLess(abs(h4 - tono), 3.0)
+
+    def test_punto_color_rango(self):
+        base = Image.new("RGB", (8, 8), (42, 111, 217))
+        tono = pi._rgb_a_oklch(42, 111, 217)[2]
+        vecino = pi._oklch_a_rgb(0.5579, 0.1768, tono + 50.0)
+        color = "#%02x%02x%02x" % vecino
+        lejos = pi.aplicar_punto_color(
+            base, {"color": color, "saturacion": -60, "rango": 0}
+        )
+        self.assertEqual(bytes_de(lejos), bytes_de(base))
+        cerca = pi.aplicar_punto_color(
+            base, {"color": color, "saturacion": -60, "rango": 100}
+        )
+        self.assertNotEqual(bytes_de(cerca), bytes_de(base))
+
+    def test_punto_color_no_toca_grises(self):
+        gris = Image.new("RGB", (8, 8), (128, 128, 128))
+        for datos in (
+            {"color": "#808080", "saturacion": -100},
+            {"color": "#808080", "tono": 60, "luminancia": 60},
+        ):
+            with self.subTest(datos=datos):
+                self.assertEqual(
+                    bytes_de(pi.aplicar_punto_color(gris, datos)),
+                    bytes_de(gris),
+                )
+        # En una foto con gris y azul, solo cambia el azul.
+        mixta = Image.new("RGB", (16, 8), (128, 128, 128))
+        mixta.paste((42, 111, 217), (8, 0, 16, 8))
+        salida = pi.aplicar_punto_color(
+            mixta, {"color": "#2a6fd9", "saturacion": -100}
+        )
+        self.assertEqual(salida.getpixel((4, 4)), (128, 128, 128))
+        r, g, b = salida.getpixel((12, 4))
+        self.assertLessEqual(max(r, g, b) - min(r, g, b), 3)
+        # Elegir un gris como color no cambia una foto con color.
+        self.assertEqual(
+            bytes_de(pi.aplicar_punto_color(
+                mixta, {"color": "#808080", "saturacion": -100}
+            )),
+            bytes_de(mixta),
+        )
+
+    def test_tabla_3d_fiel_al_calculo(self):
+        # La tabla 3D (rapida) sigue de cerca el calculo pixel a pixel.
+        colores = [
+            (r, g, b)
+            for r in (30, 130, 230)
+            for g in (40, 140, 240)
+            for b in (50, 150, 250)
+        ] + [(n, n, n) for n in (0, 64, 128, 200, 255)]
+        fila = Image.new("RGB", (len(colores), 1))
+        fila.putdata(colores)
+
+        def error(tabla, exacta):
+            datos = fila.filter(tabla).tobytes()
+            peor = 0
+            total = 0
+            for i, color in enumerate(colores):
+                esperado = exacta(*(c / 255.0 for c in color))
+                for canal, real in enumerate(datos[i * 3:i * 3 + 3]):
+                    diferencia = abs(
+                        real - int(round(esperado[canal] * 255))
+                    )
+                    peor = max(peor, diferencia)
+                    total += diferencia
+            return total / (len(colores) * 3), peor
+
+        def vibrance_exacta(k):
+            def cambiar(r, g, b):
+                luz, croma, tono = pi._srgb_a_oklch(r, g, b)
+                if croma <= 1e-4:
+                    return r, g, b
+                if k > 0:
+                    nueva = croma + k * 1.15 * croma * (1.0 - croma / 0.30)
+                else:
+                    nueva = croma * (1.0 + k * 0.55)
+                return pi._oklch_a_srgb(luz, max(0.0, nueva), tono)
+
+            return cambiar
+
+        def punto_exacto(tono_ref, k_tono, k_sat, k_lum, rango):
+            k_luz = 0.40 if k_lum > 0 else 0.60
+            ancho = 8.5 + rango * 0.6
+
+            def cambiar(r, g, b):
+                luz, croma, tono_px = pi._srgb_a_oklch(r, g, b)
+                distancia = abs(tono_px - tono_ref)
+                distancia = min(distancia, 360.0 - distancia)
+                peso = 1.0
+                if distancia > ancho:
+                    peso = 1.0 - (distancia - ancho) / 17.0
+                if peso <= 0.0:
+                    return r, g, b
+                if croma < 0.05:
+                    peso *= croma / 0.05
+                    if peso <= 0.0:
+                        return r, g, b
+                luz2 = min(1.0, max(0.0, luz * (1.0 + k_luz * k_lum)))
+                nr, ng, nb = pi._oklch_a_srgb(
+                    luz2, max(0.0, croma * (1.0 + k_sat)),
+                    tono_px + k_tono * 42.0,
+                )
+                return (
+                    r + peso * (nr - r), g + peso * (ng - g),
+                    b + peso * (nb - b),
+                )
+
+            return cambiar
+
+        for nombre, tabla, exacta in (
+            ("vibrance", pi._lut_vibrance(60), vibrance_exacta(0.6)),
+            ("vibrance negativa", pi._lut_vibrance(-60),
+             vibrance_exacta(-0.6)),
+            ("punto color", pi._lut_punto_color(259.1, 30, -40, 20, 55),
+             punto_exacto(259.1, 0.3, -0.4, 0.2, 55)),
+        ):
+            with self.subTest(tabla=nombre):
+                media, peor = error(tabla, exacta)
+                self.assertLess(media, 1.0)
+                self.assertLessEqual(peor, 8)
+
+    def test_tabla_se_guarda_para_repetir(self):
+        self.assertIs(pi._lut_vibrance(25), pi._lut_vibrance(25))
+        self.assertIsNot(pi._lut_vibrance(25), pi._lut_vibrance(30))
+        self.assertIs(
+            pi._lut_punto_color(259.1, 10, 20, 30, 40),
+            pi._lut_punto_color(259.1, 10, 20, 30, 40),
+        )
+        self.assertIsNot(
+            pi._lut_punto_color(259.1, 10, 20, 30, 40),
+            pi._lut_punto_color(259.1, 10, 20, 30, 50),
+        )
+
+
+class PruebaTonoGuiado(unittest.TestCase):
+    """Luces y sombras con filtro guiado (sin halos) y detalle nuevo."""
+
+    def test_filtro_guiado(self):
+        gris = foto_prueba().convert("L")
+        suave = pi._filtro_guiado(gris, radio=6, eps=420.0)
+        self.assertEqual(suave.size, gris.size)
+        self.assertEqual(suave.mode, "L")
+        self.assertNotEqual(bytes_de(suave), bytes_de(gris))
+        # Una imagen de un solo color queda igual.
+        plano = Image.new("L", (40, 30), 90)
+        self.assertEqual(bytes_de(pi._filtro_guiado(plano)), bytes_de(plano))
+        # Un borde nitido no se cruza: cada lado conserva su luz (sin halos).
+        borde = Image.new("L", (64, 16), 40)
+        borde.paste(200, (32, 0, 64, 16))
+        suave = pi._filtro_guiado(borde, radio=8, eps=420.0)
+        self.assertEqual(suave.getpixel((10, 8)), 40)
+        self.assertEqual(suave.getpixel((54, 8)), 200)
+        self.assertLessEqual(suave.getpixel((30, 8)), 60)
+        self.assertGreaterEqual(suave.getpixel((34, 8)), 180)
+
+    def test_tono_local(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        self.assertEqual(bytes_de(pi._tono_local(imagen)), base)
+        for valores in (
+            {"luces": 60}, {"luces": -60}, {"blancos": 60},
+            {"blancos": -60}, {"sombras": 60}, {"sombras": -60},
+            {"negros": 60}, {"negros": -60},
+        ):
+            with self.subTest(valores=valores):
+                salida = pi._tono_local(imagen, **valores)
+                self.assertEqual(salida.mode, "RGB")
+                self.assertEqual(salida.size, imagen.size)
+                self.assertNotEqual(bytes_de(salida), base)
+        # En un borde nitido, la zona oscura junto a la luz no se oscurece
+        # de mas: luces y sombras no hacen halos.
+        borde = Image.new("RGB", (80, 40), (40, 40, 40))
+        borde.paste((200, 200, 200), (40, 0, 80, 40))
+        salida = pi._tono_local(borde, luces=-80)
+        for x in range(30, 40):
+            with self.subTest(x=x):
+                self.assertLessEqual(
+                    abs(salida.getpixel((x, 20))[0] - 40), 3
+                )
+        self.assertLess(salida.getpixel((60, 20))[0], 190)
+
+    def test_curva_de_tono(self):
+        self.assertEqual(pi._curva_tono(100), 100.0)
+        self.assertGreater(pi._curva_tono(30, sombras=50), 30.0)
+        self.assertLess(pi._curva_tono(225, luces=-50), 225.0)
+        self.assertGreater(pi._curva_tono(230, blancos=50), 230.0)
+        self.assertLess(pi._curva_tono(230, blancos=-50), 230.0)
+
+    def test_exposicion_es_un_paso_de_luz(self):
+        gris = Image.new("RGB", (8, 8), (128, 128, 128))
+        q = lambda valor: pi.aplicar_ajustes(  # noqa: E731
+            gris, {"exposicion": valor}
+        ).getpixel((0, 0))[0]
+        self.assertEqual(q(0), 128)
+        self.assertGreater(q(50), 170)
+        self.assertLess(q(-50), 100)
+        self.assertEqual(q(999), q(100))
+        self.assertEqual(q(-999), q(-100))
 
 
 class PruebaBorradoresViejos(unittest.TestCase):
@@ -357,27 +1033,58 @@ class PruebaBorradoresViejos(unittest.TestCase):
             "relacion": "4:5", "filtro": "Warm", "zoom": 1.5,
             "centro_x": 0.4, "centro_y": 0.6,
             "ajustes": {
-                "brillo": 10, "contraste": -20, "luces": 30, "sombras": -10,
-                "negros": 5, "saturacion": 15, "vibrance": 25, "temperatura": -8,
-                "tinte": 6, "matiz": 12, "nitidez": 40, "claridad": 18,
-                "dehaze": 22, "ruido": 35,
+                "exposicion": 5, "brillo": 10, "contraste": -20, "luces": 30,
+                "blancos": -12, "sombras": -10, "negros": 5,
+                "saturacion": 15, "vibrance": 25, "temperatura": -8,
+                "tinte": 6, "matiz": 12, "nitidez": 40, "textura": 20,
+                "mascara_enfoque": 25, "claridad": 18, "dehaze": 22,
+                "ruido_color": 30, "ruido": 35,
             },
             "efectos": {"vineta": 20, "prisma": 45, "vhs": 15},
             "tono_sombras": "#112233", "tono_luces": "#445566",
             "duo_negro": "#010203", "duo_claro": "#fafafa",
             "pop_color": "#ff0000", "fuga_color": "#00ff00",
             "bokeh": 30, "suavizar_piel": 40,
+            "preset": "Warm Glow", "intensidad_preset": 120,
+            "bn_mezcla": {"rojo": 25, "azul": -15},
+            "mezclador": {
+                "azul": {"tono": 5, "saturacion": 40, "luminancia": -10},
+            },
+            "gradacion": {
+                "sombras": "#112233", "fuerza_sombras": 30,
+                "fuerza_luces": 45,
+            },
+            "punto_color": {
+                "color": "#d94f3a", "tono": 10, "saturacion": -50,
+                "luminancia": 20, "rango": 55,
+            },
         }
         edicion = pi.normalizar_edicion(valido)
         for clave in ("giro", "voltear", "enderezar", "perspectiva", "relacion",
                       "filtro", "zoom", "centro_x", "centro_y", "tono_sombras",
                       "tono_luces", "duo_negro", "duo_claro", "pop_color",
-                      "fuga_color", "bokeh", "suavizar_piel"):
+                      "fuga_color", "bokeh", "suavizar_piel", "preset",
+                      "intensidad_preset"):
             with self.subTest(clave=clave):
                 self.assertEqual(edicion[clave], valido[clave])
         self.assertEqual(edicion["ajustes"], valido["ajustes"])
         for clave, valor in valido["efectos"].items():
             self.assertEqual(edicion["efectos"][clave], valor)
+        self.assertEqual(edicion["bn_mezcla"], valido["bn_mezcla"])
+        self.assertEqual(
+            edicion["mezclador"]["azul"], valido["mezclador"]["azul"]
+        )
+        self.assertEqual(
+            edicion["mezclador"]["rojo"],
+            {"tono": 0, "saturacion": 0, "luminancia": 0},
+        )
+        self.assertEqual(edicion["gradacion"]["sombras"], "#112233")
+        self.assertEqual(edicion["gradacion"]["fuerza_sombras"], 30)
+        self.assertEqual(edicion["gradacion"]["fuerza_luces"], 45)
+        self.assertEqual(
+            edicion["gradacion"]["medios"], pi.GRADACION_COLORES["medios"]
+        )
+        self.assertEqual(edicion["punto_color"], valido["punto_color"])
 
 
 class PruebaEstilos(unittest.TestCase):
@@ -727,6 +1434,15 @@ class BaseConApp(unittest.TestCase):
             app._sin_historial = 0
         app._look_antes = None
         app._historial_fusion = None
+        app._cuentagotas = ""
+        app._portapapeles_edicion = None
+        app.preset_favoritos = []
+        app.var_grupo_presets.set("All groups")
+        app.var_mezcla_color.set("Red")
+        app.var_preset.set("None")
+        app.var_intensidad_preset.set(100)
+        app.var_favorito_preset.set(False)
+        app._refrescar_presets()
         app._reiniciar_historial()
 
     def tearDown(self):
@@ -1463,6 +2179,481 @@ class PruebaDeshacer(BaseConApp):
         self.assertEqual(len(app.historial_pila), tope)
         self.assertEqual(self.estado_boton(app.boton_deshacer), "disabled")
 
+
+
+class PruebaAjustesNuevosApp(BaseConApp):
+    """Presets, mezclador, graduacion, cuentagotas y copiar/pegar en la app."""
+
+    def setUp(self):
+        super().setUp()
+        nombre = self._testMethodName
+        self.foto1 = self.crear_foto(f"{nombre}_a.jpg")
+        self.foto2 = self.crear_foto(f"{nombre}_b.jpg")
+        self.r1 = str(self.foto1)
+        self.r2 = str(self.foto2)
+
+    def pasos(self):
+        return len(self.app.historial_pila), self.app.historial_pos
+
+    def test_preset_es_un_paso_y_la_intensidad(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        inicial = app._look_actual()
+        app.var_preset.set("Warm Glow")
+        app._cambiar_preset()
+        datos = app._transformacion(self.r1)
+        self.assertEqual(datos["preset"], "Warm Glow")
+        self.assertEqual(datos["intensidad_preset"], 100)
+        self.assertIs(pi.App._tiene_look(datos), True)
+        self.assertEqual(self.pasos(), (2, 1))
+        # El mismo preset otra vez no hace un paso nuevo.
+        app._cambiar_preset()
+        self.assertEqual(self.pasos(), (2, 1))
+
+        app._empezar_deslizador()
+        app.var_intensidad_preset.set(150)
+        app._cambiar_intensidad_preset()
+        app._terminar_deslizador()
+        self.assertEqual(
+            app._transformacion(self.r1)["intensidad_preset"], 150
+        )
+        self.assertEqual(self.pasos(), (3, 2))
+
+        app.deshacer_foto()
+        self.assertEqual(
+            app._transformacion(self.r1)["intensidad_preset"], 100
+        )
+        app.deshacer_foto()
+        self.assertEqual(app._look_actual(), inicial)
+        app.rehacer_foto()
+        self.assertEqual(app._transformacion(self.r1)["preset"], "Warm Glow")
+
+        app.var_preset.set("None")
+        app._cambiar_preset()
+        datos = app._transformacion(self.r1)
+        self.assertEqual(datos["preset"], "")
+        self.assertEqual(datos["intensidad_preset"], 100)
+        self.assertEqual(self.pasos(), (3, 2))
+
+    def test_preset_invalido_no_cambia_nada(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        app.var_preset.set("No existe")
+        app._cambiar_preset()
+        self.assertEqual(app._transformacion(self.r1)["preset"], "")
+        self.assertEqual(self.pasos(), (1, 0))
+
+    def test_favoritos_y_grupos(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        app.var_preset.set("Warm Glow")
+        app._cambiar_preset()
+        app.var_favorito_preset.set(True)
+        app._cambiar_favorito_preset()
+        self.assertEqual(app.preset_favoritos, ["Warm Glow"])
+        self.assertIn("Warm Glow", app._lista_presets())
+        app.var_grupo_presets.set("Favourites")
+        app._cambiar_grupo_presets()
+        self.assertEqual(app._lista_presets(), ["None", "Warm Glow"])
+        app.var_grupo_presets.set("Film")
+        app._cambiar_grupo_presets()
+        self.assertEqual(
+            app._lista_presets(),
+            ["None"] + [
+                nombre for nombre, datos in pi.PRESETS.items()
+                if datos["grupo"] == "Film"
+            ],
+        )
+        # El combo mantiene visible el preset de la foto aunque no sea del
+        # grupo elegido.
+        self.assertEqual(
+            app._valores_presets(),
+            ["None", "Warm Glow"] + [
+                nombre for nombre, datos in pi.PRESETS.items()
+                if datos["grupo"] == "Film"
+            ],
+        )
+        self.assertIn(
+            "Warm Glow",
+            app.paneles_efecto[0]["combo_preset"].cget("values"),
+        )
+        # Los favoritos se guardan en ajustes.json.
+        guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(guardado["preset_favoritos"], ["Warm Glow"])
+        app.var_grupo_presets.set("All groups")
+        app._refrescar_presets()
+        self.assertEqual(len(app._lista_presets()), len(pi.PRESETS) + 1)
+        # Quitar el favorito.
+        app.var_favorito_preset.set(False)
+        app._cambiar_favorito_preset()
+        self.assertEqual(app.preset_favoritos, [])
+        # Sin preset elegido no se marca favorito.
+        app.var_preset.set("None")
+        app.var_favorito_preset.set(True)
+        app._cambiar_favorito_preset()
+        self.assertEqual(app.preset_favoritos, [])
+        self.assertIs(app.var_favorito_preset.get(), False)
+        self.assertEqual(self.pasos(), (2, 1))
+
+    def test_mezclador_desde_la_app(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        app.var_mezcla_color.set("Blue")
+        app._cambiar_mezcla_color()
+        self.assertEqual(app._clave_mezcla(), "azul")
+        app._empezar_deslizador()
+        app.var_mezcla["saturacion"].set(40)
+        app._cambiar_mezclador("saturacion")
+        app._terminar_deslizador()
+        datos = app._transformacion(self.r1)
+        self.assertEqual(datos["mezclador"]["azul"]["saturacion"], 40)
+        self.assertEqual(datos["mezclador"]["azul"]["tono"], 0)
+        self.assertEqual(self.pasos(), (2, 1))
+        # Cambiar de color carga sus valores y no pierde los del azul.
+        app.var_mezcla_color.set("Red")
+        app._cambiar_mezcla_color()
+        self.assertEqual(app.var_mezcla["saturacion"].get(), 0)
+        self.assertEqual(
+            app._transformacion(self.r1)["mezclador"]["azul"]["saturacion"],
+            40,
+        )
+        app.var_mezcla_color.set("Blue")
+        app._cambiar_mezcla_color()
+        self.assertEqual(app.var_mezcla["saturacion"].get(), 40)
+        app.deshacer_foto()
+        self.assertEqual(
+            app._transformacion(self.r1)["mezclador"]["azul"]["saturacion"],
+            0,
+        )
+
+    def test_graduacion_desde_la_app(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        app._empezar_deslizador()
+        app.var_gradacion["fuerza_sombras"].set(35)
+        app._cambiar_gradacion("fuerza_sombras")
+        app._terminar_deslizador()
+        self.assertEqual(
+            app._transformacion(self.r1)["gradacion"]["fuerza_sombras"], 35
+        )
+        self.assertEqual(self.pasos(), (2, 1))
+        with mock.patch.object(pi.colorchooser, "askcolor",
+                               return_value=((1, 2, 3), "#010203")):
+            app._elegir_color_gradacion("luces")
+        self.assertEqual(
+            app._transformacion(self.r1)["gradacion"]["luces"], "#010203"
+        )
+        self.assertEqual(self.pasos(), (3, 2))
+        with mock.patch.object(pi.colorchooser, "askcolor", return_value=None):
+            app._elegir_color_gradacion("luces")
+        self.assertEqual(self.pasos(), (3, 2))
+        app.deshacer_foto()
+        self.assertEqual(
+            app._transformacion(self.r1)["gradacion"]["luces"],
+            pi.GRADACION_COLORES["luces"],
+        )
+
+    def test_punto_color_y_cuentagotas(self):
+        app = self.app
+        uniforme = self._tmp / f"{self._testMethodName}_gris.jpg"
+        Image.new("RGB", (200, 160), (150, 140, 110)).save(
+            uniforme, "JPEG", quality=98
+        )
+        self.usar_fotos(uniforme)
+        self.elegir(0)
+        app._mostrar_vista()
+        self.assertIsNotNone(app._vista_tam)
+        ancho_img, alto_img = app._vista_tam
+        caja_w = app.lienzo_vista.winfo_width()
+        caja_h = app.lienzo_vista.winfo_height()
+        if caja_w <= 1:
+            caja_w = pi.VISTA_ANCHO - 2
+        if caja_h <= 1:
+            caja_h = (app._alto_vista_actual or pi.VISTA_ALTO) - 2
+        evento = SimpleNamespace(
+            widget=app.lienzo_vista,
+            x=(caja_w - ancho_img) / 2 + ancho_img / 2,
+            y=(caja_h - alto_img) / 2 + alto_img / 2,
+        )
+        app._activar_cuentagotas("wb")
+        self.assertEqual(app._cuentagotas, "wb")
+        app._apretar_vista(evento)
+        self.assertEqual(app._cuentagotas, "")
+        datos = app._transformacion(str(uniforme))
+        self.assertLess(datos["ajustes"]["temperatura"], 0)
+        self.assertNotEqual(datos["ajustes"]["temperatura"], 0)
+        self.assertEqual(self.pasos(), (2, 1))
+
+        # Point colour: elige el color del clic y mueve sus deslizadores.
+        app._activar_cuentagotas("point")
+        app._tomar_color(evento)
+        datos = app._transformacion(str(uniforme))
+        self.assertRegex(datos["punto_color"]["color"], r"^#[0-9a-f]{6}$")
+        self.assertEqual(self.pasos(), (3, 2))
+        app._empezar_deslizador()
+        app.var_punto_color["saturacion"].set(-60)
+        app._cambiar_punto("saturacion")
+        app._terminar_deslizador()
+        datos = app._transformacion(str(uniforme))
+        self.assertEqual(datos["punto_color"]["saturacion"], -60)
+        self.assertEqual(self.pasos(), (4, 3))
+        # Un clic fuera de la foto no elige nada y deja el cuentagotas armado.
+        app._activar_cuentagotas("point")
+        app._apretar_vista(
+            SimpleNamespace(widget=app.lienzo_vista, x=-50, y=-50)
+        )
+        self.assertEqual(app._cuentagotas, "point")
+        app._activar_cuentagotas("point")
+        self.assertEqual(app._cuentagotas, "")
+
+    def test_mezclador_bn_desde_la_app(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        app.var_filtro.set("B&W")
+        app._cambiar_filtro()
+        app._empezar_deslizador()
+        app.var_bn["rojo"].set(40)
+        app._cambiar_bn("rojo")
+        app._terminar_deslizador()
+        self.assertEqual(
+            app._transformacion(self.r1)["bn_mezcla"]["rojo"], 40
+        )
+        self.assertEqual(self.pasos(), (3, 2))
+
+    def test_copiar_y_pegar_ajustes(self):
+        app = self.app
+        self.usar_fotos(self.foto1, self.foto2)
+        self.elegir(0)
+        app.var_preset.set("Warm Glow")
+        app._cambiar_preset()
+        app._empezar_deslizador()
+        app.var_ajustes["brillo"].set(15)
+        app._cambiar_en_lista("ajustes", "brillo", -100, 100)
+        app._terminar_deslizador()
+        estado1 = app._transformacion(self.r1)
+        estado1["filtro"] = "Warm"
+        estado1["zoom"] = 1.4
+        estado1["relacion"] = "4:5"
+        estado1["mezclador"]["azul"]["saturacion"] = 40
+        estado1["gradacion"]["fuerza_luces"] = 30
+        estado1["punto_color"].update(color="#d94f3a", saturacion=-50)
+        estado1["bn_mezcla"]["rojo"] = 25
+        app.transformaciones[self.r1] = estado1
+        estado2 = app._transformacion(self.r2)
+        estado2.update(
+            giro=90, voltear=True, enderezar=5, perspectiva=10, bokeh=20,
+            suavizar_piel=15,
+        )
+        app.transformaciones[self.r2] = estado2
+        with mock.patch.object(pi.messagebox, "showinfo") as aviso:
+            app.pegar_ajustes()
+        aviso.assert_called_once()
+        app.copiar_ajustes()
+        self.elegir(1)
+        antes = app._look_actual()
+        app.pegar_ajustes()
+        datos = app._transformacion(self.r2)
+        self.assertEqual(datos["preset"], "Warm Glow")
+        self.assertEqual(datos["ajustes"]["brillo"], 15)
+        self.assertEqual(datos["filtro"], "Warm")
+        self.assertEqual(datos["zoom"], 1.4)
+        self.assertEqual(datos["relacion"], "4:5")
+        self.assertEqual(datos["mezclador"]["azul"]["saturacion"], 40)
+        self.assertEqual(datos["gradacion"]["fuerza_luces"], 30)
+        self.assertEqual(datos["punto_color"]["color"], "#d94f3a")
+        self.assertEqual(datos["punto_color"]["saturacion"], -50)
+        self.assertEqual(datos["bn_mezcla"]["rojo"], 25)
+        # El giro, el encuadre y el retoque de cada foto no viajan.
+        self.assertEqual(datos["giro"], 90)
+        self.assertIs(datos["voltear"], True)
+        self.assertEqual(datos["enderezar"], 5)
+        self.assertEqual(datos["perspectiva"], 10)
+        self.assertEqual(datos["bokeh"], 20)
+        self.assertEqual(datos["suavizar_piel"], 15)
+        app.deshacer_foto()
+        self.assertEqual(app._look_actual(), antes)
+        # Copiar no cambia la foto original.
+        self.assertEqual(
+            app._transformacion(self.r1)["ajustes"]["brillo"], 15
+        )
+
+    def test_parametros_para_exportar_con_todo(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        estado = app._transformacion(self.r1)
+        estado["preset"] = "Teal & Orange"
+        estado["intensidad_preset"] = 120
+        estado["ajustes"]["vibrance"] = 20
+        estado["mezclador"]["azul"]["saturacion"] = 30
+        estado["gradacion"]["fuerza_luces"] = 40
+        estado["punto_color"] = {
+            "color": "#d94f3a", "saturacion": -50, "tono": 10,
+            "luminancia": 0, "rango": 40,
+        }
+        estado["bn_mezcla"]["rojo"] = 20
+        estado["efectos"]["grano"] = 10
+        app.transformaciones[self.r1] = estado
+        parametros = app._parametros_foto(self.r1)
+        self.assertEqual(parametros["preset"], "Teal & Orange")
+        self.assertEqual(parametros["intensidad_preset"], 120)
+        with Image.open(self.foto1) as original:
+            editada = pi.ajustar_imagen(original, **parametros)
+            plano = pi.ajustar_imagen(original, borde_blanco=True)
+        self.assertNotEqual(bytes_de(editada), bytes_de(plano))
+        with Image.open(self.foto1) as original:
+            completo = bytes_de(pi.ajustar_imagen(original, **parametros))
+            for clave, apagado in (
+                ("preset", {"preset": ""}),
+                ("ajustes", {"ajustes": None}),
+                ("efectos", {"efectos": None}),
+                ("mezclador", {"mezclador": None}),
+                ("gradacion", {"gradacion": None}),
+                ("punto_color", {"punto_color": None}),
+            ):
+                with self.subTest(capa=clave):
+                    self.assertNotEqual(
+                        bytes_de(pi.ajustar_imagen(
+                            original, **dict(parametros, **apagado)
+                        )),
+                        completo,
+                    )
+            # La mezcla de blanco y negro solo actua con filtro B&W o Noir.
+            bn_params = dict(
+                parametros, filtro="B&W", preset="", intensidad_preset=0
+            )
+            con_bn = bytes_de(pi.ajustar_imagen(original, **bn_params))
+            sin_bn = bytes_de(pi.ajustar_imagen(
+                original, **dict(bn_params, bn_mezcla=None)
+            ))
+        self.assertNotEqual(con_bn, sin_bn)
+        salida = self._tmp / f"{self._testMethodName}_out"
+        salida.mkdir()
+        destino = pi.preparar_foto(self.r1, str(salida), **parametros)
+        self.assertTrue(Path(destino).is_file())
+        # Before / After apaga todo, tambien lo nuevo.
+        limpio = pi.parametros_sin_edicion(parametros)
+        self.assertEqual(limpio["preset"], "")
+        self.assertEqual(limpio["intensidad_preset"], 0)
+        self.assertEqual(limpio["mezclador"], {})
+        self.assertEqual(limpio["gradacion"], {})
+        self.assertEqual(limpio["punto_color"], {})
+        self.assertEqual(limpio["bn_mezcla"], {})
+        with Image.open(self.foto1) as original:
+            sin_edicion = pi.ajustar_imagen(original, **limpio)
+        self.assertEqual(bytes_de(sin_edicion), bytes_de(plano))
+
+    def test_before_after_con_preset(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        app._mostrar_vista()
+
+        def pixeles():
+            imagen = pi.ImageTk.getimage(app._foto_vista).convert("RGB")
+            return imagen.tobytes()
+
+        base = pixeles()
+        app.var_preset.set("Warm Glow")
+        app._cambiar_preset()
+        app._mostrar_vista()
+        con_preset = pixeles()
+        self.assertNotEqual(con_preset, base)
+        app._apretar_antes()
+        self.assertEqual(app._mirando_antes, True)
+        self.assertEqual(pixeles(), base)
+        app._soltar_antes()
+        self.assertEqual(app._mirando_antes, False)
+        # El grano cambia de una vista a otra, pero el preset vuelve.
+        self.assertNotEqual(pixeles(), base)
+
+    def test_cuentagotas_con_borde_blanco(self):
+        app = self.app
+        self.assertTrue(app.var_borde.get())
+        foto = self._tmp / f"{self._testMethodName}_borde.jpg"
+        imagen = Image.new("RGB", (300, 450), (30, 160, 60))
+        imagen.paste((220, 20, 20), (0, 0, 60, 450))
+        imagen.save(foto, "JPEG", quality=98)
+        self.usar_fotos(foto)
+        self.elegir(0)
+        app._mostrar_vista()
+        ancho_img, alto_img = app._vista_tam
+        caja_w = app.lienzo_vista.winfo_width()
+        caja_h = app.lienzo_vista.winfo_height()
+        if caja_w <= 1:
+            caja_w = pi.VISTA_ANCHO - 2
+        if caja_h <= 1:
+            caja_h = (app._alto_vista_actual or pi.VISTA_ALTO) - 2
+        # Con borde blanco, la foto vertical va centrada en un cuadrado: la
+        # franja roja esta en el borde izquierdo de la FOTO, no del marco.
+        evento = SimpleNamespace(
+            widget=app.lienzo_vista,
+            x=(caja_w - ancho_img) / 2 + ancho_img * 0.22,
+            y=(caja_h - alto_img) / 2 + alto_img * 0.5,
+        )
+        app._activar_cuentagotas("point")
+        app._apretar_vista(evento)
+        color = app._transformacion(str(foto))["punto_color"]["color"]
+        rojo, verde, azul = (
+            int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+        )
+        self.assertGreater(rojo, 150)
+        self.assertLess(verde, 100)
+        self.assertLess(azul, 100)
+
+    def test_pixel_de_vista_en_ventana_grande(self):
+        app = self.app
+        falso = object()
+        anterior = getattr(app, "lienzo_vista_grande", None)
+        try:
+            app.lienzo_vista_grande = falso
+            app._grande_dibujo = (10.0, 20.0, 400.0, 300.0)
+            evento = SimpleNamespace(widget=falso, x=110.0, y=170.0)
+            self.assertEqual(app._pixel_de_vista(evento), (0.25, 0.5))
+            self.assertIsNone(app._pixel_de_vista(
+                SimpleNamespace(widget=falso, x=5.0, y=170.0)
+            ))
+            app._grande_dibujo = None
+            self.assertIsNone(app._pixel_de_vista(evento))
+        finally:
+            if anterior is None:
+                delattr(app, "lienzo_vista_grande")
+            else:
+                app.lienzo_vista_grande = anterior
+            app._grande_dibujo = None
+
+    def test_doble_clic_en_intensidad_vuelve_a_100(self):
+        app = self.app
+        self.usar_fotos(self.foto1)
+        self.elegir(0)
+        app.var_preset.set("Warm Glow")
+        app._cambiar_preset()
+        app._empezar_deslizador()
+        app.var_intensidad_preset.set(150)
+        app._cambiar_intensidad_preset()
+        app._terminar_deslizador()
+        self.assertEqual(self.pasos(), (3, 2))
+        app._reiniciar_deslizador(
+            "intensidad", "intensidad", app.var_intensidad_preset, 0, 200,
+            "%", SimpleNamespace(widget=object()), 100,
+        )
+        self.assertEqual(app.var_intensidad_preset.get(), 100)
+        self.assertEqual(
+            app._transformacion(self.r1)["intensidad_preset"], 100
+        )
+        self.assertEqual(self.pasos(), (4, 3))
+        # Ya en 100 %, otro doble clic no hace un paso nuevo.
+        app._reiniciar_deslizador(
+            "intensidad", "intensidad", app.var_intensidad_preset, 0, 200,
+            "%", None, 100,
+        )
+        self.assertEqual(self.pasos(), (4, 3))
 
 
 class FalsoClienteInstagram:

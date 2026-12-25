@@ -295,7 +295,7 @@ COLOR_FALLO = "#ff8a80"
 FONDO_FALLO = "#2a1420"
 AUMID = "SnaplyAI.Desktop"
 
-VERSION = "2.4"
+VERSION = "2.5"
 URL_WEB = "https://github.com/Yok333/SnaplyAI"
 URL_RELEASES = URL_WEB + "/releases"
 URL_ULTIMA_VERSION = "https://api.github.com/repos/Yok333/SnaplyAI/releases/latest"
@@ -316,6 +316,8 @@ VISTA_ALTO_MIN = 160   # alto mínimo con foto, en ventanas bajas
 VISTA_CONTROLES_MIN = 190  # alto que se reserva para los controles
 VISTA_ORIGEN = 1080    # lado mayor de la foto que se procesa en la vista previa
 VISTA_PROCESO = 432    # lado mayor que se procesa para la caja de la vista previa
+# Lado de la guia para el tono local con filtro guiado (sin halos).
+TONO_GUIADO_LADO = 192
 
 
 def mezclar(color1, color2, t):
@@ -384,9 +386,11 @@ FILTROS = (
 
 # Ajustes de luz y color de la vista previa. Todo en 0 deja la foto igual.
 AJUSTES_DEFECTO = {
-    "brillo": 0, "contraste": 0, "luces": 0, "sombras": 0, "negros": 0,
-    "saturacion": 0, "vibrance": 0, "temperatura": 0, "tinte": 0,
-    "matiz": 0, "nitidez": 0, "claridad": 0, "dehaze": 0, "ruido": 0,
+    "exposicion": 0, "brillo": 0, "contraste": 0, "luces": 0,
+    "blancos": 0, "sombras": 0, "negros": 0, "saturacion": 0,
+    "vibrance": 0, "temperatura": 0, "tinte": 0, "matiz": 0,
+    "nitidez": 0, "textura": 0, "mascara_enfoque": 0, "claridad": 0,
+    "dehaze": 0, "ruido_color": 0, "ruido": 0,
 }
 # Efectos creativos de la vista previa. Todo en 0 deja la foto igual.
 EFECTOS_DEFECTO = {
@@ -418,6 +422,199 @@ TITULOS_COLOR_EFECTO = {
     "pop_color": "Color pop: keep colour",
     "fuga_color": "Light leak: colour",
 }
+# Mezclador de color: 8 bandas de tono, cada una con tono, saturacion y luz.
+COLORES_MEZCLA = (
+    ("rojo", "Red", 0), ("naranja", "Orange", 21),
+    ("amarillo", "Yellow", 43), ("verde", "Green", 85),
+    ("aguamarina", "Aqua", 128), ("azul", "Blue", 170),
+    ("morado", "Purple", 191), ("magenta", "Magenta", 224),
+)
+MEZCLA_CAMPOS = (
+    ("tono", "Hue"), ("saturacion", "Saturation"),
+    ("luminancia", "Luminance"),
+)
+# Graduacion de color: un color y una fuerza para sombras, medios y luces.
+GRADACION_COLORES = {
+    "sombras": "#3a7ca5", "medios": "#8a7a6a", "luces": "#e6b566",
+}
+TITULOS_GRADACION = {
+    "sombras": "Colour grading: shadows",
+    "medios": "Colour grading: midtones",
+    "luces": "Colour grading: highlights",
+}
+ZONAS_GRADACION = (
+    ("sombras", "Shadows", "fuerza_sombras"),
+    ("medios", "Midtones", "fuerza_medios"),
+    ("luces", "Highlights", "fuerza_luces"),
+)
+# Mezclador de blanco y negro: cuanto pesan el canal rojo y el azul.
+BN_DEFECTO = {"rojo": 0, "azul": 0}
+# Presets: looks listos que se suman a los deslizadores, con su intensidad.
+# Cada preset tiene su grupo, ajustes de luz y color, efectos, filtro y
+# mezcla de blanco y negro. Son valores propios inspirados en looks clasicos.
+PRESETS_GRUPOS = ("Colour", "Film", "B&W", "Landscape", "Portrait", "Style")
+PRESETS = {
+    "Warm Glow": {
+        "grupo": "Colour",
+        "ajustes": {"exposicion": 6, "contraste": 8, "luces": -12,
+                    "sombras": 14, "blancos": 4, "vibrance": 10,
+                    "temperatura": 14, "claridad": -4},
+        "efectos": {"grano": 6, "vineta": 8},
+    },
+    "Cool Morning": {
+        "grupo": "Colour",
+        "ajustes": {"exposicion": 4, "contraste": 4, "luces": 6,
+                    "sombras": 10, "blancos": 4, "vibrance": 8,
+                    "temperatura": -16, "tinte": 2},
+        "efectos": {"grano": 5},
+    },
+    "Teal & Orange": {
+        "grupo": "Colour",
+        "ajustes": {"contraste": 14, "luces": -12, "blancos": 6,
+                    "sombras": 12, "saturacion": 4, "vibrance": 18,
+                    "temperatura": 6, "claridad": 4},
+        "efectos": {"vineta": 10},
+    },
+    "Vivid Pop": {
+        "grupo": "Colour",
+        "ajustes": {"contraste": 14, "vibrance": 24, "saturacion": 10,
+                    "claridad": 10, "textura": 8, "nitidez": 8},
+        "efectos": {"vineta": 6},
+    },
+    "Soft Pastel": {
+        "grupo": "Colour",
+        "ajustes": {"exposicion": 8, "contraste": -10, "saturacion": -10,
+                    "vibrance": -2, "negros": 14, "luces": -6,
+                    "temperatura": 4},
+        "efectos": {"resplandor": 10, "vineta": 6},
+    },
+    "Faded Matte": {
+        "grupo": "Film",
+        "ajustes": {"contraste": -12, "negros": 28, "luces": -8,
+                    "saturacion": -10, "textura": -10, "claridad": -8},
+        "efectos": {"grano": 10, "vineta": 8},
+    },
+    "Warm Film": {
+        "grupo": "Film",
+        "ajustes": {"temperatura": 14, "tinte": 3, "contraste": 6,
+                    "sombras": 10, "saturacion": -4, "textura": -6},
+        "efectos": {"grano": 14, "vineta": 10},
+    },
+    "Muted Film": {
+        "grupo": "Film",
+        "ajustes": {"saturacion": -18, "vibrance": -8, "contraste": -6,
+                    "negros": 16, "luces": -6},
+        "efectos": {"grano": 12, "vineta": 10},
+    },
+    "Vintage Slide": {
+        "grupo": "Film",
+        "ajustes": {"contraste": 10, "saturacion": 8, "sombras": -8,
+                    "temperatura": 8, "claridad": 6},
+        "efectos": {"grano": 8, "vineta": 12, "polvo": 8},
+    },
+    "High Contrast B&W": {
+        "grupo": "B&W", "filtro": "B&W",
+        "ajustes": {"contraste": 24, "luces": -10, "sombras": -8,
+                    "negros": -12, "claridad": 14, "textura": 12,
+                    "mascara_enfoque": 30},
+        "bn": {"rojo": 24, "azul": -12},
+        "efectos": {"grano": 10, "vineta": 10},
+    },
+    "Soft B&W": {
+        "grupo": "B&W", "filtro": "B&W",
+        "ajustes": {"contraste": -8, "negros": 18, "sombras": 8,
+                    "claridad": -8, "textura": -8},
+        "bn": {"rojo": 10, "azul": 5},
+        "efectos": {"grano": 8, "vineta": 12},
+    },
+    "Selenium Tone": {
+        "grupo": "B&W", "filtro": "B&W",
+        "ajustes": {"contraste": 12, "negros": 8, "luces": -6,
+                    "textura": 6},
+        "bn": {"rojo": 8, "azul": 6},
+        "efectos": {"grano": 8},
+    },
+    "Noir Drama": {
+        "grupo": "B&W", "filtro": "Noir",
+        "ajustes": {"contraste": 10, "claridad": 10, "luces": -8,
+                    "sombras": -8},
+        "efectos": {"grano": 8, "vineta": 22},
+    },
+    "Crisp Landscape": {
+        "grupo": "Landscape",
+        "ajustes": {"contraste": 12, "claridad": 18, "textura": 14,
+                    "dehaze": 14, "vibrance": 16, "saturacion": 4,
+                    "luces": -8, "sombras": 8, "nitidez": 10,
+                    "mascara_enfoque": 20},
+        "efectos": {},
+    },
+    "Golden Hour": {
+        "grupo": "Landscape",
+        "ajustes": {"temperatura": 24, "tinte": 4, "luces": 6,
+                    "sombras": 10, "vibrance": 12, "contraste": 6},
+        "efectos": {"resplandor": 12, "vineta": 8},
+    },
+    "Blue Hour Boost": {
+        "grupo": "Landscape",
+        "ajustes": {"temperatura": -22, "tinte": 2, "sombras": 12,
+                    "luces": -6, "vibrance": 14, "saturacion": 6,
+                    "contraste": 6},
+        "efectos": {"vineta": 10},
+    },
+    "Fresh Green": {
+        "grupo": "Landscape",
+        "ajustes": {"temperatura": -4, "vibrance": 16, "saturacion": 6,
+                    "sombras": 8, "contraste": 8, "textura": 10},
+        "efectos": {"grano": 4},
+    },
+    "Soft Skin": {
+        "grupo": "Portrait",
+        "ajustes": {"claridad": -8, "textura": -16, "sombras": 10,
+                    "luces": -6, "vibrance": 8},
+        "efectos": {"resplandor": 10, "vineta": 6},
+    },
+    "Bright & Airy": {
+        "grupo": "Portrait",
+        "ajustes": {"exposicion": 12, "contraste": -6, "sombras": 16,
+                    "luces": -6, "blancos": 8, "vibrance": 8,
+                    "temperatura": 4},
+        "efectos": {"resplandor": 8},
+    },
+    "Warm Portrait": {
+        "grupo": "Portrait",
+        "ajustes": {"temperatura": 12, "tinte": 2, "sombras": 8,
+                    "vibrance": 10, "claridad": -4},
+        "efectos": {"vineta": 8},
+    },
+    "Moody": {
+        "grupo": "Style",
+        "ajustes": {"exposicion": -6, "contraste": 16, "luces": -16,
+                    "sombras": -12, "negros": -10, "saturacion": -8,
+                    "temperatura": -6, "claridad": 8},
+        "efectos": {"vineta": 22, "grano": 8},
+    },
+    "Cinematic": {
+        "grupo": "Style",
+        "ajustes": {"contraste": 14, "luces": -12, "sombras": 10,
+                    "negros": 8, "saturacion": -6, "vibrance": 8,
+                    "claridad": 6, "dehaze": 6},
+        "efectos": {"vineta": 18, "grano": 6},
+    },
+    "Dreamy": {
+        "grupo": "Style",
+        "ajustes": {"claridad": -14, "textura": -10, "sombras": 14,
+                    "luces": 4, "vibrance": 6, "saturacion": -4},
+        "efectos": {"resplandor": 22, "orton": 18, "vineta": 6},
+    },
+    "Retro Summer": {
+        "grupo": "Style",
+        "ajustes": {"temperatura": 12, "saturacion": 8, "vibrance": 12,
+                    "contraste": 6, "negros": 10, "luces": -6},
+        "efectos": {"grano": 14, "vineta": 14, "fuga_luz": 18},
+    },
+}
+# Lista de presets que se muestran en la lista: todos, por grupo o favoritos.
+GRUPOS_PRESET = ("All groups", "Favourites") + PRESETS_GRUPOS
 # Relación de la foto que se publica. "Original" deja la de siempre.
 RELACIONES = {
     "Original": None, "1:1": 1.0, "4:5": 0.8, "5:4": 5.0 / 4.0,
@@ -476,81 +673,447 @@ def _tabla_curva(funcion):
     ] * 3
 
 
-def aplicar_ajustes(imagen, ajustes=None):
-    """Aplica los ajustes de luz y color de la vista previa.
+def _medias_caja(datos, ancho, alto, radio):
+    """Media de una imagen de numeros en una ventana cuadrada (tabla de sumas)."""
+    integral = [0.0] * ((ancho + 1) * (alto + 1))
+    for y in range(alto):
+        suma = 0.0
+        base = y * ancho
+        fila = (y + 1) * (ancho + 1)
+        previa = fila - (ancho + 1)
+        for x in range(ancho):
+            suma += datos[base + x]
+            integral[fila + x + 1] = integral[previa + x + 1] + suma
+    salida = [0.0] * (ancho * alto)
+    for y in range(alto):
+        y0 = max(0, y - radio)
+        y1 = min(alto, y + radio + 1)
+        fila0 = y0 * (ancho + 1)
+        fila1 = y1 * (ancho + 1)
+        for x in range(ancho):
+            x0 = max(0, x - radio)
+            x1 = min(ancho, x + radio + 1)
+            total = (
+                integral[fila1 + x1] - integral[fila0 + x1]
+                - integral[fila1 + x0] + integral[fila0 + x0]
+            )
+            salida[y * ancho + x] = total / ((x1 - x0) * (y1 - y0))
+    return salida
 
-    Cada valor va de -100 a 100, y 0 deja la foto igual.
+
+def _filtro_guiado(gris, radio=8, eps=420.0):
+    """Suaviza una imagen L sin cruzar los bordes (filtro guiado).
+
+    Se usa como base del tono local: las luces y las sombras se mueven
+    sobre una copia suave y la foto conserva sus bordes, sin halos.
     """
-    if not isinstance(ajustes, dict):
-        return imagen
-    valores = {
-        clave: _numero_ajuste(ajustes.get(clave, 0), -100, 100)
-        for clave in AJUSTES_DEFECTO
-    }
-    if not any(valores.values()):
-        return imagen
-    brillo = valores["brillo"]
-    if brillo:
-        imagen = ImageEnhance.Brightness(imagen).enhance(2 ** (brillo / 100.0))
-    contraste = valores["contraste"]
-    if contraste:
-        imagen = ImageEnhance.Contrast(imagen).enhance(1 + contraste / 220.0)
-    luces = valores["luces"]
+    ancho, alto = gris.size
+    datos = [float(v) for v in gris.tobytes()]
+    media_i = _medias_caja(datos, ancho, alto, radio)
+    media_ii = _medias_caja([v * v for v in datos], ancho, alto, radio)
+    a = [0.0] * (ancho * alto)
+    b = [0.0] * (ancho * alto)
+    for i in range(ancho * alto):
+        mi = media_i[i]
+        varianza = max(0.0, media_ii[i] - mi * mi)
+        ai = varianza / (varianza + eps)
+        a[i] = ai
+        b[i] = mi * (1.0 - ai)
+    media_a = _medias_caja(a, ancho, alto, radio)
+    media_b = _medias_caja(b, ancho, alto, radio)
+    salida = bytearray(ancho * alto)
+    for i in range(ancho * alto):
+        salida[i] = max(
+            0, min(255, int(round(media_a[i] * datos[i] + media_b[i])))
+        )
+    return Image.frombytes("L", (ancho, alto), bytes(salida))
+
+
+def _curva_tono(v, luces=0, blancos=0, sombras=0, negros=0):
+    """Valor de la curva de tono (0 a 255): luces, blancos, sombras y negros."""
     if luces:
         if luces < 0:
             k = -luces / 100.0
-            tabla = _tabla_curva(lambda v: v - k * 95 * (v / 255.0) ** 2.2)
+            v = v - k * 95 * (v / 255.0) ** 2.2
         else:
             k = luces / 100.0
-            tabla = _tabla_curva(lambda v: v + k * 70 * (v / 255.0) ** 2.2)
-        imagen = imagen.point(tabla)
-    sombras = valores["sombras"]
+            v = v + k * 70 * (v / 255.0) ** 2.2
+    if blancos:
+        if blancos > 0:
+            k = blancos / 100.0
+            v = v + k * 85 * (v / 255.0) ** 4
+        else:
+            k = -blancos / 100.0
+            v = v - k * 85 * (v / 255.0) ** 3.5
     if sombras:
         if sombras > 0:
             k = sombras / 100.0
-            tabla = _tabla_curva(
-                lambda v: v + k * 110 * (1 - v / 255.0) ** 2
-            )
+            v = v + k * 110 * (1 - v / 255.0) ** 2
         else:
             k = -sombras / 100.0
-            tabla = _tabla_curva(
-                lambda v: v * (1 - k * 0.4 * (1 - v / 255.0))
-            )
-        imagen = imagen.point(tabla)
-    negros = valores["negros"]
+            v = v * (1 - k * 0.4 * (1 - v / 255.0))
     if negros:
         if negros > 0:
             k = negros / 100.0
-            tabla = _tabla_curva(
-                lambda v: v + k * 62 * (1 - v / 255.0) ** 3.2
-            )
+            v = v + k * 62 * (1 - v / 255.0) ** 3.2
         else:
             k = -negros / 100.0
-            tabla = _tabla_curva(
-                lambda v: v - k * 90 * (1 - v / 255.0) ** 3.2
-            )
-        imagen = imagen.point(tabla)
-    saturacion = valores["saturacion"]
+            v = v - k * 90 * (1 - v / 255.0) ** 3.2
+    return max(0.0, min(255.0, v))
+
+
+def _tono_local(imagen, luces=0, blancos=0, sombras=0, negros=0):
+    """Mueve luces, blancos, sombras y negros sin halos en los bordes.
+
+    La curva se calcula sobre una base suave de la foto (filtro guiado) y a
+    la foto solo se le suma el cambio: los bordes mantienen su contraste.
+    """
+    ancho, alto = imagen.size
+    escala = min(1.0, float(TONO_GUIADO_LADO) / max(1, max(ancho, alto)))
+    if escala < 1.0:
+        medida = (
+            max(8, int(round(ancho * escala))),
+            max(8, int(round(alto * escala))),
+        )
+        gris = imagen.convert("L").resize(medida, Image.Resampling.BILINEAR)
+    else:
+        gris = imagen.convert("L")
+    radio = max(4, int(round(min(gris.size) / 10.0)))
+    base = _filtro_guiado(gris, radio=radio, eps=420.0)
+    tabla = [
+        max(-255, min(255, int(round(
+            _curva_tono(v, luces, blancos, sombras, negros) - v
+        )))) + 128
+        for v in range(256)
+    ]
+    cambio = base.point(tabla)
+    if cambio.size != imagen.size:
+        cambio = cambio.resize(imagen.size, Image.Resampling.BICUBIC)
+    return ImageChops.add(
+        imagen, Image.merge("RGB", (cambio, cambio, cambio)),
+        scale=1.0, offset=-128,
+    )
+
+
+def _mover_banda_hsv(imagen, centro, tono=0, saturacion=0, luminancia=0,
+                     ancho=20.0, suave=10.0):
+    """Mueve el tono, la saturacion o la luz de una banda de color.
+
+    Solo cambia los pixeles de color cuyo tono cae dentro de la banda; el
+    borde de la banda se mezcla poco a poco con el resto de la foto.
+    """
+    if not (tono or saturacion or luminancia):
+        return imagen
+    tono_hsv, saturacion_hsv, valor_hsv = imagen.convert("HSV").split()
+
+    def cerca(x):
+        distancia = abs(x - centro)
+        distancia = min(distancia, 256.0 - distancia)
+        if distancia <= ancho:
+            return 255
+        return max(0, int(round(
+            255 * (1.0 - (distancia - ancho) / float(suave))
+        )))
+
+    mascara = ImageChops.multiply(
+        tono_hsv.point(cerca),
+        saturacion_hsv.point(lambda x: min(255, int(x * 255 / 45))),
+    )
+    if mascara.getextrema()[1] <= 0:
+        return imagen
+    if tono:
+        giro = int(round(tono * 0.30))
+        tono_hsv = tono_hsv.point(lambda x, g=giro: (x + g) % 256)
     if saturacion:
-        imagen = ImageEnhance.Color(imagen).enhance(1 + saturacion / 100.0)
-    vibrance = valores["vibrance"]
-    if vibrance:
-        fuera, saturacion_hsv, valor_hsv = imagen.convert("HSV").split()
-        if vibrance > 0:
-            k = vibrance / 100.0
-            saturacion_hsv = saturacion_hsv.point(
-                lambda x, k=k: min(
-                    255, int(round(x + k * 1.5 * x * (1 - x / 255.0)))
-                )
+        k = 1 + saturacion / 100.0
+        saturacion_hsv = saturacion_hsv.point(
+            lambda x, k=k: min(255, int(round(x * k)))
+        )
+    if luminancia:
+        if luminancia > 0:
+            k = luminancia / 100.0
+            valor_hsv = valor_hsv.point(
+                lambda x, k=k: min(255, int(round(x + k * 70 * (x / 255.0))))
             )
         else:
-            k = 1 + vibrance / 100.0 * 0.55
-            saturacion_hsv = saturacion_hsv.point(
-                lambda x, k=k: int(round(x * k))
+            k = 1 + luminancia / 100.0 * 0.6
+            valor_hsv = valor_hsv.point(lambda x, k=k: int(round(x * k)))
+    cambia = Image.merge(
+        "HSV", (tono_hsv, saturacion_hsv, valor_hsv)
+    ).convert("RGB")
+    return Image.composite(cambia, imagen, mascara)
+
+
+def aplicar_mezclador(imagen, mezclador=None):
+    """Aplica el mezclador de 8 colores: tono, saturacion y luz por color."""
+    if not isinstance(mezclador, dict):
+        return imagen
+    for clave, _texto, centro in COLORES_MEZCLA:
+        datos = mezclador.get(clave)
+        if not isinstance(datos, dict):
+            continue
+        tono = _numero_ajuste(datos.get("tono", 0), -100, 100)
+        saturacion = _numero_ajuste(datos.get("saturacion", 0), -100, 100)
+        luminancia = _numero_ajuste(datos.get("luminancia", 0), -100, 100)
+        if tono or saturacion or luminancia:
+            imagen = _mover_banda_hsv(
+                imagen, centro, tono, saturacion, luminancia,
+                ancho=18.0, suave=10.0,
             )
-        imagen = Image.merge(
-            "HSV", (fuera, saturacion_hsv, valor_hsv)
-        ).convert("RGB")
+    return imagen
+
+
+def aplicar_gradacion(imagen, gradacion=None):
+    """Graduacion de color: tinte en sombras, medios y luces."""
+    if not isinstance(gradacion, dict):
+        return imagen
+    gris = imagen.convert("L")
+    for zona, _texto, fuerza_clave in ZONAS_GRADACION:
+        fuerza = _numero_ajuste(gradacion.get(fuerza_clave, 0), 0, 100)
+        if not fuerza:
+            continue
+        color = _rgb_hex(gradacion.get(zona), GRADACION_COLORES[zona])
+        if zona == "sombras":
+            mascara = gris.point(
+                lambda v: int(round(255 * (1 - v / 255.0) ** 2))
+            )
+        elif zona == "luces":
+            mascara = gris.point(
+                lambda v: int(round(255 * (v / 255.0) ** 2))
+            )
+        else:
+            mascara = gris.point(
+                lambda v: int(round(
+                    255 * 4 * (v / 255.0) * (1 - v / 255.0)
+                ))
+            )
+        k = fuerza / 100.0 * 0.85
+        mascara = mascara.point(lambda a, k=k: int(round(a * k)))
+        # En soft light el gris 128 no cambia nada: el color elige el tinte.
+        tenue = tuple(
+            int(round(128 + (canal - 128) * min(1.0, k * 1.15)))
+            for canal in color
+        )
+        tinte = Image.new("RGB", imagen.size, tenue)
+        pintada = ImageChops.soft_light(imagen, tinte)
+        imagen = Image.composite(pintada, imagen, mascara)
+    return imagen
+
+
+# --- OkLCh: espacio de color para vibrance y Point Colour ---
+
+_OKLCH_LUT = 33          # entradas por canal de la tabla de color 3D
+_OKLCH_MIN_CROMA = 0.05  # debajo de esto un pixel casi no tiene color
+
+
+def _srgb_a_lineal(canal):
+    """Pasa un canal sRGB (0 a 1) a luz lineal."""
+    if canal <= 0.04045:
+        return canal / 12.92
+    return ((canal + 0.055) / 1.055) ** 2.4
+
+
+def _lineal_a_srgb(canal):
+    """Pasa un canal de luz lineal (0 a 1) a sRGB (0 a 1)."""
+    if canal <= 0.0:
+        return 0.0
+    if canal >= 1.0:
+        return 1.0
+    if canal <= 0.0031308:
+        return 12.92 * canal
+    return 1.055 * canal ** (1.0 / 2.4) - 0.055
+
+
+def _srgb_a_oklch(rojo, verde, azul):
+    """sRGB (0 a 1) a OkLCh: luz, croma y tono en grados (0 a 360).
+
+    OkLCh es un espacio de color pensado para que un cambio de luz o de
+    color se note parejo en toda la foto.
+    """
+    r = _srgb_a_lineal(rojo)
+    g = _srgb_a_lineal(verde)
+    b = _srgb_a_lineal(azul)
+    l = math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    m = math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    s = math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    luz = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    croma = math.hypot(a, b)
+    if croma < 1e-6:
+        return luz, 0.0, 0.0
+    return luz, croma, math.degrees(math.atan2(b, a)) % 360.0
+
+
+def _oklch_a_srgb(luz, croma, tono):
+    """OkLCh a sRGB (0 a 1). Lo que sale del espacio sRGB se recorta."""
+    giro = math.radians(tono)
+    a = croma * math.cos(giro)
+    b = croma * math.sin(giro)
+    l_ = luz + 0.3963377774 * a + 0.2158037573 * b
+    m_ = luz - 0.1055613458 * a - 0.0638541728 * b
+    s_ = luz - 0.0894841775 * a - 1.2914855480 * b
+    l = l_ * l_ * l_
+    m = m_ * m_ * m_
+    s = s_ * s_ * s_
+    rojo = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    verde = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    azul = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    return (
+        _lineal_a_srgb(min(1.0, max(0.0, rojo))),
+        _lineal_a_srgb(min(1.0, max(0.0, verde))),
+        _lineal_a_srgb(min(1.0, max(0.0, azul))),
+    )
+
+
+def _rgb_a_oklch(rojo, verde, azul):
+    """Como _srgb_a_oklch, con los canales de 0 a 255."""
+    return _srgb_a_oklch(rojo / 255.0, verde / 255.0, azul / 255.0)
+
+
+def _oklch_a_rgb(luz, croma, tono):
+    """Como _oklch_a_srgb, con los canales de 0 a 255."""
+    r, g, b = _oklch_a_srgb(luz, croma, tono)
+    return (
+        int(round(r * 255.0)), int(round(g * 255.0)), int(round(b * 255.0))
+    )
+
+
+@lru_cache(maxsize=8)
+def _lut_vibrance(vibrance):
+    """Tabla de color 3D para la vibrance, en OkLCh.
+
+    La tabla se guarda: al mover el deslizador solo se arma una vez por
+    valor, y el resto de la foto se cambia de una pasada.
+    """
+    k = vibrance / 100.0
+
+    def cambiar(r, g, b):
+        luz, croma, tono = _srgb_a_oklch(r, g, b)
+        if croma <= 1e-4:
+            return r, g, b
+        if k > 0:
+            # Los colores apagados ganan mas color que los ya vivos.
+            nuevo = croma + k * 1.15 * croma * (1.0 - croma / 0.30)
+        else:
+            nuevo = croma * (1.0 + k * 0.55)
+        return _oklch_a_srgb(luz, max(0.0, nuevo), tono)
+
+    return ImageFilter.Color3DLUT.generate(_OKLCH_LUT, cambiar)
+
+
+@lru_cache(maxsize=8)
+def _lut_punto_color(tono_ref, tono, saturacion, luminancia, rango):
+    """Tabla de color 3D para Point Colour, en OkLCh."""
+    k_tono = tono / 100.0 * 42.0
+    k_sat = saturacion / 100.0
+    k_lum = luminancia / 100.0
+    k_luz = 0.40 if k_lum > 0 else 0.60
+    ancho = 8.5 + rango * 0.6
+
+    def cambiar(r, g, b):
+        luz, croma, tono_px = _srgb_a_oklch(r, g, b)
+        distancia = abs(tono_px - tono_ref)
+        distancia = min(distancia, 360.0 - distancia)
+        if distancia > ancho:
+            peso = 1.0 - (distancia - ancho) / 17.0
+            if peso <= 0.0:
+                return r, g, b
+        else:
+            peso = 1.0
+        if croma < _OKLCH_MIN_CROMA:
+            peso *= croma / _OKLCH_MIN_CROMA
+            if peso <= 0.0:
+                return r, g, b
+        nueva_luz = luz * (1.0 + k_luz * k_lum)
+        nueva_croma = max(0.0, croma * (1.0 + k_sat))
+        nr, ng, nb = _oklch_a_srgb(
+            min(1.0, max(0.0, nueva_luz)), nueva_croma, tono_px + k_tono
+        )
+        return (
+            r + peso * (nr - r),
+            g + peso * (ng - g),
+            b + peso * (nb - b),
+        )
+
+    return ImageFilter.Color3DLUT.generate(_OKLCH_LUT, cambiar)
+
+
+def aplicar_punto_color(imagen, punto=None):
+    """Point colour: retoca el tono, la saturacion o la luz de un solo color.
+
+    Trabaja en OkLCh: el tono gira en grados, la saturacion sube o baja la
+    croma y la luminancia cambia solo la luz del color elegido.
+    """
+    if not isinstance(punto, dict):
+        return imagen
+    color = str(punto.get("color") or "").strip().lower()
+    if not re.fullmatch(r"#[0-9a-f]{6}", color):
+        return imagen
+    tono = _numero_ajuste(punto.get("tono", 0), -100, 100)
+    saturacion = _numero_ajuste(punto.get("saturacion", 0), -100, 100)
+    luminancia = _numero_ajuste(punto.get("luminancia", 0), -100, 100)
+    if not (tono or saturacion or luminancia):
+        return imagen
+    rojo, verde, azul = _rgb_hex(color, "#808080")
+    _luz, croma, tono_ref = _rgb_a_oklch(rojo, verde, azul)
+    if croma < 0.02:
+        # Un gris no tiene tono que cambiar.
+        return imagen
+    rango = _numero_ajuste(punto.get("rango", 40), 0, 100)
+    return imagen.filter(
+        _lut_punto_color(
+            round(tono_ref, 1), tono, saturacion, luminancia, rango
+        )
+    )
+
+
+def aplicar_ajustes(imagen, ajustes=None, mezclador=None, gradacion=None,
+                    punto_color=None):
+    """Aplica los ajustes de luz y color de la vista previa.
+
+    Cada valor va de -100 a 100, y 0 deja la foto igual. Despues de los
+    deslizadores van el mezclador de color, la graduacion y Point colour.
+    """
+    fuente = ajustes if isinstance(ajustes, dict) else {}
+    valores = {
+        clave: _numero_ajuste(fuente.get(clave, 0), -100, 100)
+        for clave in AJUSTES_DEFECTO
+    }
+    if any(valores.values()):
+        exposicion = valores["exposicion"]
+        if exposicion:
+            # En pasos de luz: +50 sube un paso (el doble de luz) y -50 lo baja.
+            ev = exposicion / 50.0
+            tabla = _tabla_curva(
+                lambda v: 255.0 * ((v / 255.0) ** (2 ** (-ev)))
+            )
+            imagen = imagen.point(tabla)
+        brillo = valores["brillo"]
+        if brillo:
+            imagen = ImageEnhance.Brightness(imagen).enhance(2 ** (brillo / 100.0))
+        contraste = valores["contraste"]
+        if contraste:
+            imagen = ImageEnhance.Contrast(imagen).enhance(1 + contraste / 220.0)
+        luces = valores["luces"]
+        blancos = valores["blancos"]
+        sombras = valores["sombras"]
+        negros = valores["negros"]
+        if luces or blancos or sombras or negros:
+            imagen = _tono_local(imagen, luces, blancos, sombras, negros)
+        saturacion = valores["saturacion"]
+        if saturacion:
+            imagen = ImageEnhance.Color(imagen).enhance(1 + saturacion / 100.0)
+    vibrance = valores["vibrance"]
+    if vibrance:
+        # En OkLCh se levanta el color (la croma) de los tonos apagados sin
+        # mover la luz de cada pixel.
+        viva = imagen.filter(_lut_vibrance(vibrance))
+        # La vibrance cuida los tonos de piel: alli el cambio es mas suave.
+        piel = _mascara_piel(imagen)
+        piel = piel.filter(ImageFilter.GaussianBlur(1.5))
+        piel = piel.point(lambda v: int(round(v * 0.6)))
+        imagen = Image.composite(imagen, viva, piel)
     temperatura = valores["temperatura"]
     if temperatura:
         delta = int(round(temperatura * 0.35))
@@ -571,6 +1134,23 @@ def aplicar_ajustes(imagen, ajustes=None):
     nitidez = valores["nitidez"]
     if nitidez:
         imagen = ImageEnhance.Sharpness(imagen).enhance(1 + nitidez / 100.0)
+    textura = valores["textura"]
+    if textura:
+        lado = max(1, min(imagen.size))
+        if textura > 0:
+            k = textura / 100.0
+            imagen = imagen.filter(
+                ImageFilter.UnsharpMask(
+                    radius=max(1.0, lado / 480.0),
+                    percent=int(round(40 + k * 140)), threshold=2,
+                )
+            )
+        else:
+            k = -textura / 100.0
+            suave = imagen.filter(
+                ImageFilter.GaussianBlur(max(0.6, lado / 900.0 + 0.8 * k))
+            )
+            imagen = Image.blend(imagen, suave, k * 0.7)
     claridad = valores["claridad"]
     if claridad:
         if claridad > 0:
@@ -604,6 +1184,15 @@ def aplicar_ajustes(imagen, ajustes=None):
             velo = Image.new("RGB", imagen.size, (206, 212, 220))
             imagen = Image.blend(imagen, velo, 0.45 * k)
             imagen = ImageEnhance.Contrast(imagen).enhance(1 - 0.18 * k)
+    ruido_color = valores["ruido_color"]
+    if ruido_color > 0:
+        # El ruido de color vive en Cb y Cr: se suavizan sin tocar la luz.
+        k = ruido_color / 100.0
+        luz_y, cb, cr = imagen.convert("YCbCr").split()
+        radio = 0.6 + 2.0 * k
+        cb = cb.filter(ImageFilter.GaussianBlur(radio))
+        cr = cr.filter(ImageFilter.GaussianBlur(radio))
+        imagen = Image.merge("YCbCr", (luz_y, cb, cr)).convert("RGB")
     ruido = valores["ruido"]
     if ruido > 0:
         k = ruido / 100.0
@@ -615,7 +1204,22 @@ def aplicar_ajustes(imagen, ajustes=None):
             lambda v, k=k: int(round(k * 255 * max(0.0, 1.0 - v / 55.0)))
         )
         imagen = Image.composite(suave, imagen, mascara)
-    return imagen
+    mascara_enfoque = valores["mascara_enfoque"]
+    if mascara_enfoque > 0:
+        # Focus mask: el umbral deja fuera las zonas planas; solo se afilan
+        # los bordes y el detalle de la foto.
+        k = mascara_enfoque / 100.0
+        lado = max(1, min(imagen.size))
+        imagen = imagen.filter(
+            ImageFilter.UnsharpMask(
+                radius=max(1.2, lado / 700.0),
+                percent=int(round(50 + k * 150)),
+                threshold=int(round(2 + k * 22)),
+            )
+        )
+    imagen = aplicar_mezclador(imagen, mezclador)
+    imagen = aplicar_gradacion(imagen, gradacion)
+    return aplicar_punto_color(imagen, punto_color)
 
 
 def _auto_luz(imagen):
@@ -985,6 +1589,60 @@ def abrir_para_vista(ruta, maximo=VISTA_ORIGEN):
         return imagen
 
 
+def preset_valido(nombre):
+    """Devuelve el nombre del preset si existe, o una cadena vacía."""
+    nombre = str(nombre or "").strip()
+    return nombre if nombre in PRESETS else ""
+
+
+def componer_preset(ajustes=None, efectos=None, filtro="None",
+                    preset="", intensidad_preset=100, bn_rojo=0, bn_azul=0):
+    """Mezcla los deslizadores de la foto con un preset y su intensidad.
+
+    El preset es una capa: sus valores se suman a los deslizadores, con la
+    intensidad de 0 a 200 %. Devuelve (filtro, fuerza_filtro, ajustes,
+    efectos, bn_rojo, bn_azul).
+    """
+    fuente_ajustes = ajustes if isinstance(ajustes, dict) else {}
+    fuente_efectos = efectos if isinstance(efectos, dict) else {}
+    base_ajustes = {
+        clave: _numero_ajuste(fuente_ajustes.get(clave, 0), -100, 100)
+        for clave in AJUSTES_DEFECTO
+    }
+    base_efectos = {
+        clave: _numero_ajuste(fuente_efectos.get(clave, 0), 0, 100)
+        for clave in EFECTOS_DEFECTO
+    }
+    if filtro not in FILTROS:
+        filtro = "None"
+    fuerza = 1.0
+    bn_rojo = _numero_ajuste(bn_rojo, -100, 100)
+    bn_azul = _numero_ajuste(bn_azul, -100, 100)
+    nombre = preset_valido(preset)
+    intensidad = _numero_ajuste(intensidad_preset, 0, 200, 100)
+    if not nombre or intensidad <= 0:
+        return filtro, fuerza, base_ajustes, base_efectos, bn_rojo, bn_azul
+    k = intensidad / 100.0
+    datos = PRESETS[nombre]
+    for clave, valor in (datos.get("ajustes") or {}).items():
+        if clave in base_ajustes:
+            nuevo = base_ajustes[clave] + int(round(valor * k))
+            base_ajustes[clave] = max(-100, min(100, nuevo))
+    for clave, valor in (datos.get("efectos") or {}).items():
+        if clave in base_efectos:
+            nuevo = base_efectos[clave] + int(round(valor * k))
+            base_efectos[clave] = max(0, min(100, nuevo))
+    mezcla = datos.get("bn") or {}
+    bn_rojo = max(-100, min(100, bn_rojo + int(round(mezcla.get("rojo", 0) * k))))
+    bn_azul = max(-100, min(100, bn_azul + int(round(mezcla.get("azul", 0) * k))))
+    filtro_preset = datos.get("filtro") or ""
+    if filtro_preset and filtro == "None":
+        filtro = filtro_preset
+        # Con poca intensidad el filtro también se mezcla con la foto original.
+        fuerza = min(1.0, k)
+    return filtro, fuerza, base_ajustes, base_efectos, bn_rojo, bn_azul
+
+
 def normalizar_edicion(datos):
     """Devuelve la edición completa de una foto, con valores seguros."""
     datos = datos if isinstance(datos, dict) else {}
@@ -1020,6 +1678,18 @@ def normalizar_edicion(datos):
     relacion = str(datos.get("relacion") or "Original")
     if relacion not in RELACIONES:
         relacion = "Original"
+    datos_bn = datos.get("bn_mezcla")
+    if not isinstance(datos_bn, dict):
+        datos_bn = {}
+    datos_mezclador = datos.get("mezclador")
+    if not isinstance(datos_mezclador, dict):
+        datos_mezclador = {}
+    datos_gradacion = datos.get("gradacion")
+    if not isinstance(datos_gradacion, dict):
+        datos_gradacion = {}
+    datos_punto = datos.get("punto_color")
+    if not isinstance(datos_punto, dict):
+        datos_punto = {}
     return {
         "giro": giro,
         "voltear": bool(datos.get("voltear", False)),
@@ -1030,6 +1700,50 @@ def normalizar_edicion(datos):
         "zoom": zoom,
         "centro_x": centro_x,
         "centro_y": centro_y,
+        "preset": preset_valido(datos.get("preset")),
+        "intensidad_preset": _numero_ajuste(
+            datos.get("intensidad_preset", 100), 0, 200, 100
+        ),
+        "bn_mezcla": {
+            "rojo": _numero_ajuste(datos_bn.get("rojo", 0), -100, 100),
+            "azul": _numero_ajuste(datos_bn.get("azul", 0), -100, 100),
+        },
+        "mezclador": {
+            clave: {
+                campo: _numero_ajuste(
+                    (datos_mezclador.get(clave) or {}).get(campo, 0)
+                    if isinstance(datos_mezclador.get(clave), dict) else 0,
+                    -100, 100,
+                )
+                for campo, _texto in MEZCLA_CAMPOS
+            }
+            for clave, _texto, _centro in COLORES_MEZCLA
+        },
+        "gradacion": {
+            **{
+                zona: _color_hex(
+                    datos_gradacion.get(zona), GRADACION_COLORES[zona]
+                )
+                for zona in GRADACION_COLORES
+            },
+            **{
+                fuerza: _numero_ajuste(
+                    datos_gradacion.get(fuerza, 0), 0, 100
+                )
+                for _zona, _texto, fuerza in ZONAS_GRADACION
+            },
+        },
+        "punto_color": {
+            "color": _color_hex(datos_punto.get("color"), ""),
+            "tono": _numero_ajuste(datos_punto.get("tono", 0), -100, 100),
+            "saturacion": _numero_ajuste(
+                datos_punto.get("saturacion", 0), -100, 100
+            ),
+            "luminancia": _numero_ajuste(
+                datos_punto.get("luminancia", 0), -100, 100
+            ),
+            "rango": _numero_ajuste(datos_punto.get("rango", 40), 0, 100),
+        },
         "ajustes": {
             clave: _numero_ajuste(datos_ajustes.get(clave, 0), -100, 100)
             for clave in AJUSTES_DEFECTO
@@ -1049,6 +1763,24 @@ def normalizar_edicion(datos):
         "bokeh": _numero_ajuste(datos.get("bokeh", 0), 0, 100),
         "suavizar_piel": _numero_ajuste(datos.get("suavizar_piel", 0), 0, 100),
     }
+
+
+def parametros_sin_color(parametros):
+    """Los mismos parametros con su encuadre, pero sin color ni efectos."""
+    datos = dict(parametros)
+    datos.update(
+        filtro="None", ajustes=None, efectos=None, preset="",
+        intensidad_preset=0, bn_mezcla={}, mezclador={}, gradacion={},
+        punto_color={}, bokeh=0, suavizar_piel=0,
+    )
+    return datos
+
+
+def parametros_sin_edicion(parametros):
+    """Los mismos parametros de la foto con luz, color y efectos apagados."""
+    datos = parametros_sin_color(parametros)
+    datos.update(enderezar=0, perspectiva=0)
+    return datos
 
 
 def normalizar_marco(datos):
@@ -1214,45 +1946,95 @@ def _bokeh(imagen, fuerza=0):
     return Image.composite(fondo, imagen, mascara)
 
 
-def aplicar_filtro(imagen, filtro="None"):
+def _gris_mezcla(imagen, rojo=0, azul=0):
+    """Blanco y negro con mezclador: el rojo y el azul pesan mas o menos."""
+    w_rojo = max(0.0, 0.2126 + rojo / 100.0 * 0.35)
+    w_azul = max(0.0, 0.0722 + azul / 100.0 * 0.35)
+    w_verde = max(0.0, 1.0 - w_rojo - w_azul)
+    total = (w_rojo + w_verde + w_azul) or 1.0
+    w_rojo, w_verde, w_azul = w_rojo / total, w_verde / total, w_azul / total
+    canal_r, canal_g, canal_b = imagen.split()
+    canal_r = canal_r.point(lambda v, w=w_rojo: min(255, int(round(v * w))))
+    canal_g = canal_g.point(lambda v, w=w_verde: min(255, int(round(v * w))))
+    canal_b = canal_b.point(lambda v, w=w_azul: min(255, int(round(v * w))))
+    gris = ImageChops.add(ImageChops.add(canal_r, canal_g), canal_b)
+    return Image.merge("RGB", (gris, gris, gris))
+
+
+def _balance_desde_color(r, g, b):
+    """Temperatura y tinte que vuelven gris neutro el color elegido."""
+    # La temperatura iguala el rojo y el azul: suma al rojo lo que quita al
+    # azul, o al contrario, hasta que los dos canales tienen el mismo valor.
+    delta = (b - r) / 2.0
+    temperatura = _numero_ajuste(delta / 0.35, -100, 100)
+    paso = int(round(temperatura * 0.35))
+    r2 = min(255, max(0, r + paso))
+    b2 = min(255, max(0, b - paso))
+    # El tinte suma a rojo y azul y quita 0.8 al verde, hasta igualarlos.
+    delta = (g - (r2 + b2) / 2.0) / 1.8
+    tinte = _numero_ajuste(delta / 0.3, -100, 100)
+    return temperatura, tinte
+
+
+def aplicar_filtro(imagen, filtro="None", bn_rojo=0, bn_azul=0, fuerza=1.0):
     """Devuelve la foto con el filtro creativo elegido.
 
     "None" o un nombre desconocido dejan la foto como está. El filtro se
     aplica antes del borde blanco y de la firma, para que los dos queden
-    como siempre.
+    como siempre. bn_rojo y bn_azul son el mezclador de blanco y negro.
+    fuerza mezcla el filtro con la foto original (1 = filtro completo).
     """
+    try:
+        fuerza = min(max(float(fuerza), 0.0), 1.0)
+    except (TypeError, ValueError):
+        fuerza = 1.0
+    if filtro not in FILTROS or filtro == "None" or fuerza <= 0.0:
+        return imagen
+    bn_rojo = _numero_ajuste(bn_rojo, -100, 100)
+    bn_azul = _numero_ajuste(bn_azul, -100, 100)
+    mezcla = bool(bn_rojo or bn_azul)
     if filtro == "B&W":
-        gris = ImageOps.grayscale(imagen).convert("RGB")
-        return ImageEnhance.Contrast(gris).enhance(1.08)
-    if filtro == "Noir":
-        gris = ImageOps.grayscale(imagen).convert("RGB")
-        gris = ImageEnhance.Brightness(gris).enhance(0.95)
-        return ImageEnhance.Contrast(gris).enhance(1.5)
-    if filtro == "Sepia":
+        if mezcla:
+            resultado = _gris_mezcla(imagen, bn_rojo, bn_azul)
+        else:
+            resultado = ImageOps.grayscale(imagen).convert("RGB")
+        resultado = ImageEnhance.Contrast(resultado).enhance(1.08)
+    elif filtro == "Noir":
+        if mezcla:
+            resultado = _gris_mezcla(imagen, bn_rojo, bn_azul)
+        else:
+            resultado = ImageOps.grayscale(imagen).convert("RGB")
+        resultado = ImageEnhance.Brightness(resultado).enhance(0.95)
+        resultado = ImageEnhance.Contrast(resultado).enhance(1.5)
+    elif filtro == "Sepia":
         gris = ImageOps.grayscale(imagen)
         sepia = ImageOps.colorize(
             gris, black=(42, 28, 16), white=(255, 240, 214)
         ).convert("RGB")
-        return ImageEnhance.Contrast(sepia).enhance(1.05)
-    if filtro == "Warm":
+        resultado = ImageEnhance.Contrast(sepia).enhance(1.05)
+    elif filtro == "Warm":
         calida = _canales(imagen, 14, 5, -14)
-        return ImageEnhance.Color(calida).enhance(1.12)
-    if filtro == "Cool":
+        resultado = ImageEnhance.Color(calida).enhance(1.12)
+    elif filtro == "Cool":
         fria = _canales(imagen, -10, 2, 16)
-        return ImageEnhance.Color(fria).enhance(1.05)
-    if filtro == "Vivid":
+        resultado = ImageEnhance.Color(fria).enhance(1.05)
+    elif filtro == "Vivid":
         viva = ImageEnhance.Color(imagen).enhance(1.5)
         viva = ImageEnhance.Contrast(viva).enhance(1.12)
-        return ImageEnhance.Sharpness(viva).enhance(1.15)
-    if filtro == "Fade":
+        resultado = ImageEnhance.Sharpness(viva).enhance(1.15)
+    elif filtro == "Fade":
         suave = ImageEnhance.Color(imagen).enhance(0.78)
         suave = ImageEnhance.Contrast(suave).enhance(0.82)
-        return _canales(suave, 20, 18, 22)
-    if filtro == "Drama":
+        resultado = _canales(suave, 20, 18, 22)
+    elif filtro == "Drama":
         fuerte = ImageEnhance.Contrast(imagen).enhance(1.35)
         fuerte = ImageEnhance.Color(fuerte).enhance(0.9)
-        return ImageEnhance.Sharpness(fuerte).enhance(1.25)
-    return imagen
+        resultado = ImageEnhance.Sharpness(fuerte).enhance(1.25)
+    else:
+        return imagen
+    if fuerza < 0.999:
+        return Image.blend(imagen, resultado, fuerza)
+    return resultado
 
 
 def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False,
@@ -1266,7 +2048,9 @@ def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False,
                    duo_negro=DUO_NEGRO_DEFECTO,
                    duo_claro=DUO_CLARO_DEFECTO,
                    pop_color=POP_COLOR_DEFECTO,
-                   fuga_color=FUGA_COLOR_DEFECTO):
+                   fuga_color=FUGA_COLOR_DEFECTO,
+                   preset="", intensidad_preset=100, bn_mezcla=None,
+                   mezclador=None, gradacion=None, punto_color=None):
     """Ajusta la foto a la medida que acepta el feed.
 
     Con borde, la foto queda en un marco del color elegido: cuadrado, o tipo
@@ -1296,8 +2080,16 @@ def ajustar_imagen(imagen, borde_blanco=True, giro=0, voltear=False,
         imagen = ImageOps.mirror(imagen)
     imagen = _enderezar(imagen, enderezar)
     imagen = _perspectiva(imagen, perspectiva)
-    imagen = aplicar_filtro(imagen, filtro)
-    imagen = aplicar_ajustes(imagen, ajustes)
+    bn = bn_mezcla if isinstance(bn_mezcla, dict) else {}
+    filtro, fuerza_filtro, ajustes, efectos, bn_rojo, bn_azul = componer_preset(
+        ajustes, efectos, filtro, preset, intensidad_preset,
+        bn.get("rojo", 0), bn.get("azul", 0),
+    )
+    imagen = aplicar_filtro(imagen, filtro, bn_rojo, bn_azul, fuerza_filtro)
+    imagen = aplicar_ajustes(
+        imagen, ajustes, mezclador=mezclador, gradacion=gradacion,
+        punto_color=punto_color,
+    )
     imagen = aplicar_efectos(
         imagen, efectos, tono_sombras=tono_sombras, tono_luces=tono_luces,
         duo_negro=duo_negro, duo_claro=duo_claro,
@@ -1693,7 +2485,10 @@ def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
                   duo_negro=DUO_NEGRO_DEFECTO,
                   duo_claro=DUO_CLARO_DEFECTO,
                   pop_color=POP_COLOR_DEFECTO,
-                  fuga_color=FUGA_COLOR_DEFECTO, calidad=92):
+                  fuga_color=FUGA_COLOR_DEFECTO,
+                  preset="", intensidad_preset=100, bn_mezcla=None,
+                  mezclador=None, gradacion=None, punto_color=None,
+                  calidad=92):
     """Copia la foto como JPEG, ajustada, editada y con la firma si se pidió."""
     with Image.open(origen) as original:
         perfil = original.info.get("icc_profile")
@@ -1708,6 +2503,9 @@ def preparar_foto(origen, carpeta, borde_blanco=True, firma="",
             tono_sombras=tono_sombras, tono_luces=tono_luces,
             duo_negro=duo_negro, duo_claro=duo_claro,
             pop_color=pop_color, fuga_color=fuga_color,
+            preset=preset, intensidad_preset=intensidad_preset,
+            bn_mezcla=bn_mezcla, mezclador=mezclador,
+            gradacion=gradacion, punto_color=punto_color,
         )
     imagen, perfil = pasar_a_srgb(imagen, perfil)
     imagen = dibujar_firma(imagen, firma, posicion, estilo)
@@ -2162,6 +2960,7 @@ class App:
         self._grande_tam = (0, 0)
         self._grande_mirando = False
         self._grande_pan = None
+        self._grande_dibujo = None
         self._arrastrando_grande = False
         self._arrastre_grande_inicio = None
         self._item_grande = None
@@ -2239,6 +3038,34 @@ class App:
             clave: tk.StringVar(value=valor)
             for clave, valor in COLORES_EFECTO.items()
         }
+        self.var_preset = tk.StringVar(value="None")
+        self.var_intensidad_preset = tk.DoubleVar(value=100)
+        self.var_grupo_presets = tk.StringVar(value=GRUPOS_PRESET[0])
+        self.var_favorito_preset = tk.BooleanVar(value=False)
+        self.preset_favoritos = []
+        self.var_mezcla = {
+            campo: tk.DoubleVar(value=0) for campo, _texto in MEZCLA_CAMPOS
+        }
+        self.var_mezcla_color = tk.StringVar(value=COLORES_MEZCLA[0][1])
+        self.var_gradacion = {
+            "sombras": tk.StringVar(value=GRADACION_COLORES["sombras"]),
+            "medios": tk.StringVar(value=GRADACION_COLORES["medios"]),
+            "luces": tk.StringVar(value=GRADACION_COLORES["luces"]),
+        }
+        for _zona, _texto, _fuerza in ZONAS_GRADACION:
+            self.var_gradacion[_fuerza] = tk.DoubleVar(value=0)
+        self.var_punto_color = {
+            "color": tk.StringVar(value=""),
+            "tono": tk.DoubleVar(value=0),
+            "saturacion": tk.DoubleVar(value=0),
+            "luminancia": tk.DoubleVar(value=0),
+            "rango": tk.DoubleVar(value=40),
+        }
+        self.var_bn = {
+            campo: tk.DoubleVar(value=0) for campo in BN_DEFECTO
+        }
+        self._cuentagotas = ""
+        self._portapapeles_edicion = None
         self.var_enderezar = tk.DoubleVar(value=0)
         self.var_perspectiva = tk.DoubleVar(value=0)
         self.var_relacion = tk.StringVar(value="Original")
@@ -3092,7 +3919,7 @@ class App:
         )
         self.lienzo_vista.pack(fill="both", expand=True)
         self._permitir_soltar(self.lienzo_vista)
-        self.lienzo_vista.bind("<ButtonPress-1>", self._empezar_arrastre)
+        self.lienzo_vista.bind("<ButtonPress-1>", self._apretar_vista)
         self.lienzo_vista.bind("<B1-Motion>", self._arrastrar_vista)
         self.lienzo_vista.bind("<ButtonRelease-1>", self._soltar_arrastre)
         self.lienzo_vista.bind("<Double-Button-1>", self._encajar_evento)
@@ -3208,6 +4035,17 @@ class App:
         )
         casilla_defecto.configure(command=self._cambiar_estilo_defecto)
         casilla_defecto.pack(side="left", padx=(10, 0))
+
+        fila_ajustes_copia = tk.Frame(controles, bg=TARJETA)
+        fila_ajustes_copia.pack(fill="x", pady=(4, 0))
+        ttk.Button(
+            fila_ajustes_copia, text="Copy adjustments",
+            command=self.copiar_ajustes,
+        ).pack(side="left")
+        ttk.Button(
+            fila_ajustes_copia, text="Paste adjustments",
+            command=self.pegar_ajustes,
+        ).pack(side="left", padx=(6, 0))
 
         fila_efectos = tk.Frame(controles, bg=TARJETA)
         fila_efectos.pack(fill="x", pady=(4, 0))
@@ -3897,6 +4735,12 @@ class App:
             return
         self._cargando_ajustes = True
         self.estilo_defecto = str(ajustes.get("estilo_defecto", "") or "")
+        favoritos = ajustes.get("preset_favoritos")
+        self.preset_favoritos = (
+            [nombre for nombre in favoritos
+             if isinstance(nombre, str) and nombre in PRESETS]
+            if isinstance(favoritos, list) else []
+        )
         try:
             calidad = int(ajustes.get("export_calidad", 92))
         except (TypeError, ValueError):
@@ -4114,6 +4958,7 @@ class App:
             "polaroid": self.var_polaroid.get(),
             "fondo": self.var_fondo.get(),
             "estilo_defecto": self.estilo_defecto,
+            "preset_favoritos": list(self.preset_favoritos),
             "export_calidad": self.export_calidad,
             "pausa_minutos": self._minutos_pausa(),
             "pausa_unidad": self.var_pausa_unidad.get(),
@@ -6324,8 +7169,27 @@ class App:
             self.var_relacion.set(datos["relacion"])
             self.var_bokeh.set(datos["bokeh"])
             self.var_suavizar_piel.set(datos["suavizar_piel"])
+            self.var_preset.set(datos["preset"] or "None")
+            self.var_intensidad_preset.set(datos["intensidad_preset"])
+            self._actualizar_favorito_preset()
+            clave_mezcla = self._clave_mezcla()
+            for campo, _texto in MEZCLA_CAMPOS:
+                self.var_mezcla[campo].set(
+                    datos["mezclador"][clave_mezcla][campo]
+                )
+            for zona, _texto, fuerza in ZONAS_GRADACION:
+                self.var_gradacion[zona].set(datos["gradacion"][zona])
+                self.var_gradacion[fuerza].set(datos["gradacion"][fuerza])
+            self.var_punto_color["color"].set(datos["punto_color"]["color"])
+            for campo in ("tono", "saturacion", "luminancia", "rango"):
+                self.var_punto_color[campo].set(datos["punto_color"][campo])
+            for campo in BN_DEFECTO:
+                self.var_bn[campo].set(datos["bn_mezcla"][campo])
             # Las etiquetas se escriben en todos los paneles abiertos.
             for panel in self._paneles_vivos():
+                panel["etiqueta_intensidad"].configure(
+                    text=f"{datos['intensidad_preset']}%"
+                )
                 for clave, etiqueta in panel["etiquetas_ajustes"].items():
                     valor = datos["ajustes"][clave]
                     etiqueta.configure(text=f"{valor:+d}" if valor else "0")
@@ -6334,6 +7198,31 @@ class App:
                 for clave, boton in panel["botones_colores"].items():
                     color = datos[clave]
                     boton.configure(bg=color, activebackground=color)
+                for campo, etiqueta in panel["etiquetas_mezclador"].items():
+                    valor = datos["mezclador"][clave_mezcla][campo]
+                    etiqueta.configure(text=f"{valor:+d}" if valor else "0")
+                for clave, etiqueta in panel["etiquetas_gradacion"].items():
+                    etiqueta.configure(text=str(datos["gradacion"][clave]))
+                for zona, boton in panel["botones_gradacion"].items():
+                    color = datos["gradacion"][zona]
+                    boton.configure(bg=color, activebackground=color)
+                for campo, etiqueta in panel["etiquetas_bn"].items():
+                    valor = datos["bn_mezcla"][campo]
+                    etiqueta.configure(text=f"{valor:+d}" if valor else "0")
+                for campo, etiqueta in panel["etiquetas_punto"].items():
+                    valor = datos["punto_color"][campo]
+                    if campo == "rango":
+                        etiqueta.configure(text=str(valor))
+                    else:
+                        etiqueta.configure(
+                            text=f"{valor:+d}" if valor else "0"
+                        )
+                color_punto = datos["punto_color"]["color"]
+                fondo_punto = color_punto or "#808080"
+                panel["boton_color_punto"].configure(
+                    text=color_punto.upper() if color_punto else "None",
+                    bg=fondo_punto, activebackground=fondo_punto,
+                )
                 etiquetas = panel["etiquetas"]
                 etiquetas["enderezar"].configure(
                     text=(
@@ -6351,6 +7240,7 @@ class App:
                 etiquetas["piel"].configure(text=str(datos["suavizar_piel"]))
         finally:
             self._actualizando_controles = False
+        self._refrescar_presets()
 
     def _programar_vista(self, retraso=50):
         """Pide una vista previa nueva, juntando varios cambios seguidos."""
@@ -6470,6 +7360,448 @@ class App:
             self._guardar_borrador()
         self._programar_vista()
 
+    def _lista_presets(self):
+        """Nombres de presets que se ven en la lista, segun el grupo elegido."""
+        grupo = self.var_grupo_presets.get()
+        nombres = []
+        for nombre, datos in PRESETS.items():
+            if grupo == "Favourites":
+                if nombre not in self.preset_favoritos:
+                    continue
+            elif grupo in PRESETS_GRUPOS:
+                if datos.get("grupo") != grupo:
+                    continue
+            nombres.append(nombre)
+        return ["None"] + nombres
+
+    def _valores_presets(self):
+        """Valores del combo: los del grupo y, si falta, el preset de la foto."""
+        valores = self._lista_presets()
+        actual = preset_valido(self.var_preset.get())
+        if actual and actual not in valores:
+            valores.insert(1, actual)
+        return valores
+
+    def _refrescar_presets(self):
+        """Actualiza la lista de presets en todos los paneles abiertos."""
+        valores = self._valores_presets()
+        for panel in self._paneles_vivos():
+            combo = panel.get("combo_preset")
+            if combo is not None:
+                try:
+                    combo.configure(values=valores)
+                except tk.TclError:
+                    pass
+        self._actualizar_favorito_preset()
+
+    def _actualizar_favorito_preset(self):
+        """Marca la casilla Favourite si el preset elegido es favorito."""
+        nombre = preset_valido(self.var_preset.get())
+        self.var_favorito_preset.set(nombre in self.preset_favoritos)
+
+    def _cambiar_grupo_presets(self, _evento=None):
+        """Filtra la lista de presets por grupo o por favoritos."""
+        self._refrescar_presets()
+
+    def _cambiar_preset(self, _evento=None):
+        """Pone el look (preset) elegido a la foto de la vista previa."""
+        if self._actualizando_controles:
+            return
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            return
+        nombre = preset_valido(self.var_preset.get())
+        estado = self._transformacion(ruta)
+        if estado["preset"] == nombre:
+            self._actualizar_favorito_preset()
+            return
+        self._antes_de_editar(ruta)
+        estado = self._transformacion(ruta)
+        estado["preset"] = nombre
+        if nombre and estado["intensidad_preset"] <= 0:
+            estado["intensidad_preset"] = 100
+        self.transformaciones[ruta] = estado
+        self._cerrar_historial(ruta)
+        self._guardar_borrador()
+        self._mostrar_vista()
+        if not nombre:
+            self.escribir(f"{Path(ruta).name}: no preset.")
+        else:
+            self.escribir(
+                f"{Path(ruta).name}: preset \u00ab{nombre}\u00bb at "
+                f"{estado['intensidad_preset']}%."
+            )
+
+    def _cambiar_intensidad_preset(self, _valor=None):
+        """Aplica la intensidad del preset (0 a 200 %) a la foto."""
+        if self._actualizando_controles:
+            return
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        valor = _numero_ajuste(self.var_intensidad_preset.get(), 0, 200, 100)
+        for panel in self._paneles_vivos():
+            panel["etiqueta_intensidad"].configure(text=f"{valor}%")
+        estado = self._transformacion(ruta)
+        if estado["intensidad_preset"] == valor:
+            return
+        if not self._deslizando:
+            self._antes_de_editar(ruta)
+        estado["intensidad_preset"] = valor
+        self.transformaciones[ruta] = estado
+        if not self._deslizando:
+            self._cerrar_historial(ruta)
+            self._guardar_borrador()
+        self._programar_vista()
+
+    def _cambiar_favorito_preset(self):
+        """Marca o desmarca como favorito el preset elegido."""
+        nombre = preset_valido(self.var_preset.get())
+        if not nombre:
+            self._actualizar_favorito_preset()
+            self.escribir("Choose a preset first to mark it as a favourite.")
+            return
+        if self.var_favorito_preset.get():
+            if nombre not in self.preset_favoritos:
+                self.preset_favoritos.append(nombre)
+        else:
+            self.preset_favoritos = [
+                otro for otro in self.preset_favoritos if otro != nombre
+            ]
+        self._guardar_ajustes()
+        if self.var_grupo_presets.get() == "Favourites":
+            self._refrescar_presets()
+        self.escribir(
+            f"Preset \u00ab{nombre}\u00bb "
+            + ("added to favourites."
+               if self.var_favorito_preset.get()
+               else "removed from favourites.")
+        )
+
+    def _clave_mezcla(self):
+        """Clave de la banda de color elegida en el mezclador."""
+        texto = self.var_mezcla_color.get()
+        for clave, etiqueta, _centro in COLORES_MEZCLA:
+            if etiqueta == texto:
+                return clave
+        return COLORES_MEZCLA[0][0]
+
+    def _cambiar_mezcla_color(self, _evento=None):
+        """Carga en los deslizadores la banda de color elegida."""
+        if self._actualizando_controles:
+            return
+        ruta = self._ruta_en_vista()
+        datos = self._transformacion(ruta) if ruta else normalizar_edicion({})
+        clave = self._clave_mezcla()
+        self._actualizando_controles = True
+        try:
+            for campo, _texto in MEZCLA_CAMPOS:
+                self.var_mezcla[campo].set(datos["mezclador"][clave][campo])
+        finally:
+            self._actualizando_controles = False
+        for panel in self._paneles_vivos():
+            for campo, etiqueta in panel["etiquetas_mezclador"].items():
+                valor = datos["mezclador"][clave][campo]
+                etiqueta.configure(text=f"{valor:+d}" if valor else "0")
+
+    def _cambiar_nuevo(self, grupo, clave, variable, minimo, maximo,
+                       etiquetas, defecto=0, subclave=None):
+        """Aplica un deslizador nuevo: mezclador, gradacion, B&W o Point."""
+        if self._actualizando_controles:
+            return
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        valor = _numero_ajuste(variable.get(), minimo, maximo, defecto)
+        estado = self._transformacion(ruta)
+        destino = estado[grupo]
+        if subclave is not None:
+            destino = destino[subclave]
+        if destino[clave] == valor:
+            return
+        destino[clave] = valor
+        self.transformaciones[ruta] = estado
+        texto = f"{valor:+d}" if minimo < 0 and valor else str(valor)
+        for panel in self._paneles_vivos():
+            etiqueta = panel[etiquetas].get(clave)
+            if etiqueta is not None:
+                etiqueta.configure(text=texto)
+        if not self._deslizando:
+            self._guardar_borrador()
+        self._programar_vista()
+
+    def _cambiar_mezclador(self, campo, _valor=None):
+        """Aplica tono, saturacion o luz de la banda de color elegida."""
+        self._cambiar_nuevo(
+            "mezclador", campo, self.var_mezcla[campo], -100, 100,
+            "etiquetas_mezclador", subclave=self._clave_mezcla(),
+        )
+
+    def _elegir_color_gradacion(self, zona):
+        """Pide al selector el color de una zona de la graduacion."""
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        estado = self._transformacion(ruta)
+        actual = estado["gradacion"][zona]
+        elegido = colorchooser.askcolor(
+            color=actual, title=TITULOS_GRADACION[zona], parent=self.raiz
+        )
+        if not elegido or not elegido[1]:
+            return
+        color = _color_hex(elegido[1], actual)
+        if color == actual:
+            return
+        self._antes_de_editar(ruta)
+        estado = self._transformacion(ruta)
+        estado["gradacion"][zona] = color
+        self.transformaciones[ruta] = estado
+        self._cerrar_historial(ruta)
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(
+            f"{Path(ruta).name}: {TITULOS_GRADACION[zona].lower()} {color}."
+        )
+
+    def _cambiar_gradacion(self, clave_fuerza, _valor=None):
+        """Aplica la fuerza de una zona de la graduacion de color."""
+        self._cambiar_nuevo(
+            "gradacion", clave_fuerza, self.var_gradacion[clave_fuerza],
+            0, 100, "etiquetas_gradacion",
+        )
+
+    def _elegir_color_punto(self):
+        """Pide al selector el color que retoca Point colour."""
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            return
+        estado = self._transformacion(ruta)
+        actual = estado["punto_color"]["color"]
+        elegido = colorchooser.askcolor(
+            color=actual or "#808080", title="Point colour: colour",
+            parent=self.raiz,
+        )
+        if not elegido or not elegido[1]:
+            return
+        color = _color_hex(elegido[1], actual)
+        if color == actual:
+            return
+        self._antes_de_editar(ruta)
+        estado = self._transformacion(ruta)
+        estado["punto_color"]["color"] = color
+        self.transformaciones[ruta] = estado
+        self._cerrar_historial(ruta)
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(f"{Path(ruta).name}: point colour {color}.")
+
+    def _cambiar_punto(self, campo, _valor=None):
+        """Aplica tono, saturacion, luz o rango de Point colour."""
+        rango = campo == "rango"
+        self._cambiar_nuevo(
+            "punto_color", campo, self.var_punto_color[campo],
+            0 if rango else -100, 100, "etiquetas_punto",
+            defecto=40 if rango else 0,
+        )
+
+    def _cambiar_bn(self, campo, _valor=None):
+        """Aplica el mezclador de blanco y negro (canal rojo o azul)."""
+        self._cambiar_nuevo(
+            "bn_mezcla", campo, self.var_bn[campo], -100, 100,
+            "etiquetas_bn",
+        )
+
+    def _activar_cuentagotas(self, modo="wb"):
+        """Arma el cuentagotas: el proximo clic en la foto elige el color."""
+        if self._cuentagotas == modo:
+            self._cuentagotas = ""
+            self._cursor_cuentagotas()
+            self.escribir("Eyedropper off.")
+            return
+        if self._ruta_en_vista() is None:
+            messagebox.showinfo(
+                "No photo", "Choose a photo in the list first.",
+                parent=self.raiz,
+            )
+            return
+        self._cuentagotas = modo
+        self._cursor_cuentagotas()
+        if modo == "wb":
+            self.escribir(
+                "Eyedropper: click a grey or neutral area of the photo "
+                "to set the white balance."
+            )
+        else:
+            self.escribir(
+                "Eyedropper: click the colour of the photo that "
+                "Point colour will change."
+            )
+
+    def _cursor_cuentagotas(self):
+        """Pone el cursor de puntero en las vistas mientras hay cuentagotas."""
+        if self._cuentagotas:
+            cursor = "crosshair"
+        else:
+            cursor = ""
+        for lienzo in (getattr(self, "lienzo_vista", None),
+                       getattr(self, "lienzo_vista_grande", None)):
+            if lienzo is None:
+                continue
+            try:
+                lienzo.configure(cursor=cursor)
+            except tk.TclError:
+                pass
+
+    def _apretar_vista(self, evento=None):
+        """Clic en la vista chica: elige color o arrastra la foto con zoom."""
+        if self._cuentagotas:
+            self._tomar_color(evento)
+            return "break"
+        return self._empezar_arrastre(evento)
+
+    def _apretar_vista_grande(self, evento=None):
+        """Clic en la vista grande: elige color o arrastra al 100 %."""
+        if self._cuentagotas:
+            self._tomar_color(evento)
+            return "break"
+        return self._empezar_arrastre_grande(evento)
+
+    def _pixel_de_vista(self, evento):
+        """Posicion (0 a 1) de la foto bajo un clic, chica o grande."""
+        widget = getattr(evento, "widget", None)
+        if widget is getattr(self, "lienzo_vista_grande", None):
+            dibujo = getattr(self, "_grande_dibujo", None)
+            if not dibujo:
+                return None
+            x, y, ancho, alto = dibujo
+            if ancho < 1 or alto < 1:
+                return None
+            u = (evento.x - x) / float(ancho)
+            v = (evento.y - y) / float(alto)
+            if 0 <= u < 1 and 0 <= v < 1:
+                return u, v
+            return None
+        if not self._vista_tam:
+            return None
+        ancho_img, alto_img = self._vista_tam
+        if ancho_img < 1 or alto_img < 1:
+            return None
+        ancho_caja = self.lienzo_vista.winfo_width()
+        alto_caja = self.lienzo_vista.winfo_height()
+        if ancho_caja <= 1:
+            ancho_caja = VISTA_ANCHO - 2
+        if alto_caja <= 1:
+            alto_caja = (self._alto_vista_actual or VISTA_ALTO) - 2
+        izq = (ancho_caja - ancho_img) / 2.0
+        arriba = (alto_caja - alto_img) / 2.0
+        u = (evento.x - izq) / float(ancho_img)
+        v = (evento.y - arriba) / float(alto_img)
+        if 0 <= u < 1 and 0 <= v < 1:
+            return u, v
+        return None
+
+    def _tomar_color(self, evento=None):
+        """Lee el color del punto de la foto donde se hizo clic."""
+        modo = self._cuentagotas
+        if not modo or evento is None:
+            return
+        ruta = self._ruta_en_vista()
+        if ruta is None:
+            self._cuentagotas = ""
+            self._cursor_cuentagotas()
+            return
+        punto = self._pixel_de_vista(evento)
+        if punto is None:
+            return
+        try:
+            # La muestra sale de la foto con el mismo marco y encuadre que
+            # la vista, pero sin color ni efectos: el clic cae en su sitio.
+            parametros = self._parametros_foto(ruta)
+            base = ajustar_imagen(
+                self._foto_para_vista(ruta), self.var_borde.get(),
+                **parametros_sin_color(parametros),
+            )
+        except (OSError, UnidentifiedImageError):
+            self._cuentagotas = ""
+            self._cursor_cuentagotas()
+            return
+        x = min(base.width - 1, max(0, int(punto[0] * base.width)))
+        y = min(base.height - 1, max(0, int(punto[1] * base.height)))
+        zona = base.crop(
+            (max(0, x - 2), max(0, y - 2),
+             min(base.width, x + 3), min(base.height, y + 3))
+        )
+        r, g, b = zona.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
+        self._cuentagotas = ""
+        self._cursor_cuentagotas()
+        if modo == "wb":
+            temperatura, tinte = _balance_desde_color(r, g, b)
+            estado = self._transformacion(ruta)
+            if (estado["ajustes"]["temperatura"] == temperatura
+                    and estado["ajustes"]["tinte"] == tinte):
+                self._mostrar_vista()
+                self.escribir(
+                    f"{Path(ruta).name}: white balance already set to that grey."
+                )
+                return
+            self._antes_de_editar(ruta)
+            estado = self._transformacion(ruta)
+            estado["ajustes"]["temperatura"] = temperatura
+            estado["ajustes"]["tinte"] = tinte
+            self.transformaciones[ruta] = estado
+            self._cerrar_historial(ruta)
+            self._guardar_borrador()
+            self._mostrar_vista()
+            self.escribir(
+                f"{Path(ruta).name}: white balance from the photo, "
+                f"temperature {temperatura:+d}, tint {tinte:+d}."
+            )
+        else:
+            color = "#%02x%02x%02x" % (r, g, b)
+            self._antes_de_editar(ruta)
+            estado = self._transformacion(ruta)
+            estado["punto_color"]["color"] = color
+            self.transformaciones[ruta] = estado
+            self._cerrar_historial(ruta)
+            self._guardar_borrador()
+            self._mostrar_vista()
+            self.escribir(
+                f"{Path(ruta).name}: point colour {color}. "
+                "Move its sliders to change it."
+            )
+
+    def copiar_ajustes(self):
+        """Copia la edicion de la foto (luz, color, efectos) para otra foto."""
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            return
+        self._portapapeles_edicion = copy.deepcopy(
+            self._edicion_para_estilo(ruta)
+        )
+        self.escribir(
+            f"{Path(ruta).name}: adjustments copied. "
+            "Choose another photo and press \u00abPaste adjustments\u00bb."
+        )
+
+    def pegar_ajustes(self):
+        """Pega en la foto de la vista previa los ajustes copiados."""
+        if not isinstance(self._portapapeles_edicion, dict):
+            messagebox.showinfo(
+                "Paste adjustments",
+                "Press \u00abCopy adjustments\u00bb first.",
+                parent=self.raiz,
+            )
+            return
+        ruta = self.gira_la_foto()
+        if ruta is None:
+            return
+        self._antes_de_editar(ruta)
+        self._poner_edicion(ruta, self._portapapeles_edicion)
+        self._cerrar_historial(ruta)
+        self._guardar_borrador()
+        self._mostrar_vista()
+        self.escribir(f"{Path(ruta).name}: adjustments pasted.")
+
     def _elegir_color_efecto(self, clave):
         """Pide al selector el color de un efecto (ver TITULOS_COLOR_EFECTO)."""
         ruta = self._ruta_en_vista()
@@ -6577,35 +7909,47 @@ class App:
         self._programar_vista()
 
     def _doble_cero(self, escala, grupo, clave, variable, minimo, maximo,
-                    sufijo=""):
-        """Conecta el doble clic de un deslizador para volverlo a cero."""
+                    sufijo="", defecto=0):
+        """Conecta el doble clic de un deslizador con su valor inicial."""
         escala.bind(
             "<Double-Button-1>",
             lambda evento: self._reiniciar_deslizador(
-                grupo, clave, variable, minimo, maximo, sufijo, evento
+                grupo, clave, variable, minimo, maximo, sufijo, evento,
+                defecto,
             ),
         )
 
     def _reiniciar_deslizador(self, grupo, clave, variable, minimo, maximo,
-                              sufijo="", evento=None):
-        """Doble clic en un deslizador de Adjust & effects: lo pone a cero."""
+                              sufijo="", evento=None, defecto=0):
+        """Doble clic en un deslizador de Adjust & effects: valor inicial."""
         if self._actualizando_controles:
             return "break"
         ruta = self._ruta_en_vista()
         if ruta is None:
             return "break"
-        if _numero_ajuste(variable.get(), minimo, maximo) == 0:
+        inicial = _numero_ajuste(defecto, minimo, maximo)
+        if _numero_ajuste(variable.get(), minimo, maximo) == inicial:
             return "break"
         cierre = self._cierre_desliz
         self._antes_de_editar(ruta)
         self._deslizando = True
-        variable.set(0)
+        variable.set(inicial)
         if grupo in ("ajustes", "efectos"):
             self._cambiar_en_lista(grupo, clave, minimo, maximo)
         elif grupo == "numero":
             self._cambiar_numero(
                 clave, variable, None, minimo, maximo, sufijo
             )
+        elif grupo == "intensidad":
+            self._cambiar_intensidad_preset()
+        elif grupo == "mezclador":
+            self._cambiar_mezclador(clave)
+        elif grupo == "gradacion":
+            self._cambiar_gradacion(clave)
+        elif grupo == "bn":
+            self._cambiar_bn(clave)
+        elif grupo == "punto":
+            self._cambiar_punto(clave)
         else:
             self._cambiar_retoque()
         self._terminar_deslizador()
@@ -6640,6 +7984,67 @@ class App:
         marco_panel = tk.Frame(padre, bg=TARJETA)
         if empaquetar:
             marco_panel.pack(fill="x")
+
+        # --- Presets: looks listos, con grupo, favorito e intensidad ---
+        tk.Label(marco_panel, text="PRESETS", bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 8, "bold"), anchor="w").pack(
+            fill="x", pady=(8, 0)
+        )
+        fila_preset = tk.Frame(marco_panel, bg=TARJETA)
+        fila_preset.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_preset, text="Preset", bg=TARJETA, fg=TEXTO_SUAVE,
+                 width=16, anchor="w", font=(FUENTE, 8)).pack(side="left")
+        combo_preset = ttk.Combobox(
+            fila_preset, textvariable=self.var_preset, state="readonly",
+            width=20, values=self._valores_presets(),
+        )
+        combo_preset.pack(side="left", padx=(6, 0))
+        combo_preset.bind("<<ComboboxSelected>>", self._cambiar_preset)
+
+        fila_grupo = tk.Frame(marco_panel, bg=TARJETA)
+        fila_grupo.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_grupo, text="Group", bg=TARJETA, fg=TEXTO_SUAVE,
+                 width=16, anchor="w", font=(FUENTE, 8)).pack(side="left")
+        combo_grupo = ttk.Combobox(
+            fila_grupo, textvariable=self.var_grupo_presets, state="readonly",
+            width=12, values=list(GRUPOS_PRESET),
+        )
+        combo_grupo.pack(side="left", padx=(6, 0))
+        combo_grupo.bind("<<ComboboxSelected>>", self._cambiar_grupo_presets)
+        casilla_favorito = self._casilla(
+            fila_grupo, "\u2605 Favourite", self.var_favorito_preset
+        )
+        casilla_favorito.configure(command=self._cambiar_favorito_preset)
+        casilla_favorito.pack(side="left", padx=(8, 0))
+
+        fila_intensidad = tk.Frame(marco_panel, bg=TARJETA)
+        fila_intensidad.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_intensidad, text="Intensity", bg=TARJETA,
+                 fg=TEXTO_SUAVE, width=16, anchor="w",
+                 font=(FUENTE, 8)).pack(side="left")
+        escala_intensidad = tk.Scale(
+            fila_intensidad, from_=0, to=200, resolution=5,
+            orient="horizontal", variable=self.var_intensidad_preset,
+            showvalue=0, length=170, width=12, sliderlength=16,
+            sliderrelief="flat", bg=ACENTO_CLARO, fg=TEXTO,
+            troughcolor="#0a0d1c", bd=0, highlightthickness=0,
+            activebackground=ACENTO_CLARO,
+            command=self._cambiar_intensidad_preset,
+        )
+        escala_intensidad.pack(side="left", padx=(6, 6))
+        escala_intensidad.bind("<ButtonPress-1>", self._empezar_deslizador)
+        escala_intensidad.bind(
+            "<ButtonRelease-1>", self._terminar_deslizador
+        )
+        self._doble_cero(
+            escala_intensidad, "intensidad", "intensidad",
+            self.var_intensidad_preset, 0, 200, "%", 100,
+        )
+        etiqueta_intensidad = tk.Label(
+            fila_intensidad, text="100%", bg=TARJETA, fg=TEXTO_SUAVE,
+            width=5, anchor="w", font=(FUENTE, 8),
+        )
+        etiqueta_intensidad.pack(side="left")
 
         fila_end = tk.Frame(marco_panel, bg=TARJETA)
         fila_end.pack(fill="x", pady=(8, 0))
@@ -6723,13 +8128,15 @@ class App:
 
         etiquetas_ajustes = {}
         for clave, texto in (
-            ("brillo", "Brightness"), ("contraste", "Contrast"),
-            ("luces", "Highlights"), ("sombras", "Shadows"),
+            ("exposicion", "Exposure"), ("brillo", "Brightness"),
+            ("contraste", "Contrast"), ("luces", "Highlights"),
+            ("blancos", "Whites"), ("sombras", "Shadows"),
             ("negros", "Blacks"), ("saturacion", "Saturation"),
             ("vibrance", "Vibrance"), ("temperatura", "Temperature"),
-            ("tinte", "Tint"), ("matiz", "Hue"), ("nitidez", "Sharpness"),
+            ("tinte", "Tint"), ("matiz", "Hue"), ("textura", "Texture"),
+            ("nitidez", "Sharpness"), ("mascara_enfoque", "Focus mask"),
             ("claridad", "Clarity"), ("dehaze", "Dehaze"),
-            ("ruido", "Noise reduction"),
+            ("ruido_color", "Colour noise"), ("ruido", "Noise reduction"),
         ):
             fila = tk.Frame(marco_panel, bg=TARJETA)
             fila.pack(fill="x", pady=(6, 0))
@@ -6756,6 +8163,16 @@ class App:
                                 width=4, anchor="w", font=(FUENTE, 8))
             etiqueta.pack(side="left")
             etiquetas_ajustes[clave] = etiqueta
+
+        fila_gris = tk.Frame(marco_panel, bg=TARJETA)
+        fila_gris.pack(fill="x", pady=(8, 0))
+        tk.Label(fila_gris, text="White balance", bg=TARJETA,
+                 fg=TEXTO_SUAVE, width=16, anchor="w",
+                 font=(FUENTE, 8)).pack(side="left")
+        ttk.Button(
+            fila_gris, text="Pick grey on the photo",
+            command=lambda: self._activar_cuentagotas("wb"),
+        ).pack(side="left", padx=(6, 0))
 
         etiquetas_efectos = {}
         for clave, texto in (
@@ -6792,6 +8209,178 @@ class App:
                                 width=4, anchor="w", font=(FUENTE, 8))
             etiqueta.pack(side="left")
             etiquetas_efectos[clave] = etiqueta
+
+        # --- Colour mixer: tono, saturacion y luz de cada color ---
+        tk.Label(marco_panel, text="COLOUR MIXER", bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 8, "bold"), anchor="w").pack(
+            fill="x", pady=(10, 0)
+        )
+        fila_mezcla = tk.Frame(marco_panel, bg=TARJETA)
+        fila_mezcla.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_mezcla, text="Colour", bg=TARJETA, fg=TEXTO_SUAVE,
+                 width=16, anchor="w", font=(FUENTE, 8)).pack(side="left")
+        combo_mezcla = ttk.Combobox(
+            fila_mezcla, textvariable=self.var_mezcla_color, state="readonly",
+            width=12,
+            values=[texto for _clave, texto, _centro in COLORES_MEZCLA],
+        )
+        combo_mezcla.pack(side="left", padx=(6, 0))
+        combo_mezcla.bind("<<ComboboxSelected>>", self._cambiar_mezcla_color)
+        etiquetas_mezclador = {}
+        for campo, texto in MEZCLA_CAMPOS:
+            fila = tk.Frame(marco_panel, bg=TARJETA)
+            fila.pack(fill="x", pady=(6, 0))
+            tk.Label(fila, text=texto, bg=TARJETA, fg=TEXTO_SUAVE,
+                     width=16, anchor="w",
+                     font=(FUENTE, 8)).pack(side="left")
+            escala = tk.Scale(
+                fila, from_=-100, to=100, resolution=1, orient="horizontal",
+                variable=self.var_mezcla[campo], showvalue=0, length=170,
+                width=12, sliderlength=16, sliderrelief="flat",
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                highlightthickness=0, activebackground=ACENTO_CLARO,
+                command=lambda _v, c=campo: self._cambiar_mezclador(c),
+            )
+            escala.pack(side="left", padx=(6, 6))
+            escala.bind("<ButtonPress-1>", self._empezar_deslizador)
+            escala.bind("<ButtonRelease-1>", self._terminar_deslizador)
+            self._doble_cero(
+                escala, "mezclador", campo, self.var_mezcla[campo],
+                -100, 100,
+            )
+            etiqueta = tk.Label(fila, text="0", bg=TARJETA, fg=TEXTO_SUAVE,
+                                width=4, anchor="w", font=(FUENTE, 8))
+            etiqueta.pack(side="left")
+            etiquetas_mezclador[campo] = etiqueta
+
+        # --- Colour grading: sombras, medios y luces ---
+        tk.Label(marco_panel, text="COLOUR GRADING", bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 8, "bold"), anchor="w").pack(
+            fill="x", pady=(10, 0)
+        )
+        botones_gradacion = {}
+        etiquetas_gradacion = {}
+        for zona, texto, fuerza in ZONAS_GRADACION:
+            fila = tk.Frame(marco_panel, bg=TARJETA)
+            fila.pack(fill="x", pady=(6, 0))
+            tk.Label(fila, text=texto, bg=TARJETA, fg=TEXTO_SUAVE,
+                     width=10, anchor="w",
+                     font=(FUENTE, 8)).pack(side="left")
+            boton = tk.Button(
+                fila, text="", width=3, height=1, padx=2, pady=2,
+                font=(FUENTE, 8), bd=0, relief="flat",
+                highlightthickness=1, highlightbackground=BORDE,
+                highlightcolor=ACENTO, cursor="hand2", takefocus=0,
+                bg=GRADACION_COLORES[zona],
+                activebackground=GRADACION_COLORES[zona],
+                command=lambda z=zona: self._elegir_color_gradacion(z),
+            )
+            boton.pack(side="left", padx=(4, 6))
+            botones_gradacion[zona] = boton
+            escala = tk.Scale(
+                fila, from_=0, to=100, resolution=1, orient="horizontal",
+                variable=self.var_gradacion[fuerza], showvalue=0, length=118,
+                width=12, sliderlength=16, sliderrelief="flat",
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                highlightthickness=0, activebackground=ACENTO_CLARO,
+                command=lambda _v, f=fuerza: self._cambiar_gradacion(f),
+            )
+            escala.pack(side="left")
+            escala.bind("<ButtonPress-1>", self._empezar_deslizador)
+            escala.bind("<ButtonRelease-1>", self._terminar_deslizador)
+            self._doble_cero(
+                escala, "gradacion", fuerza, self.var_gradacion[fuerza],
+                0, 100,
+            )
+            etiqueta = tk.Label(fila, text="0", bg=TARJETA, fg=TEXTO_SUAVE,
+                                width=4, anchor="w", font=(FUENTE, 8))
+            etiqueta.pack(side="left", padx=(4, 0))
+            etiquetas_gradacion[fuerza] = etiqueta
+
+        # --- Black & white mix: canales rojo y azul ---
+        tk.Label(marco_panel, text="BLACK & WHITE MIX", bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 8, "bold"), anchor="w").pack(
+            fill="x", pady=(10, 0)
+        )
+        etiquetas_bn = {}
+        for campo, texto in (("rojo", "Red channel"),
+                             ("azul", "Blue channel")):
+            fila = tk.Frame(marco_panel, bg=TARJETA)
+            fila.pack(fill="x", pady=(6, 0))
+            tk.Label(fila, text=texto, bg=TARJETA, fg=TEXTO_SUAVE,
+                     width=16, anchor="w",
+                     font=(FUENTE, 8)).pack(side="left")
+            escala = tk.Scale(
+                fila, from_=-100, to=100, resolution=1, orient="horizontal",
+                variable=self.var_bn[campo], showvalue=0, length=170,
+                width=12, sliderlength=16, sliderrelief="flat",
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                highlightthickness=0, activebackground=ACENTO_CLARO,
+                command=lambda _v, c=campo: self._cambiar_bn(c),
+            )
+            escala.pack(side="left", padx=(6, 6))
+            escala.bind("<ButtonPress-1>", self._empezar_deslizador)
+            escala.bind("<ButtonRelease-1>", self._terminar_deslizador)
+            self._doble_cero(
+                escala, "bn", campo, self.var_bn[campo], -100, 100,
+            )
+            etiqueta = tk.Label(fila, text="0", bg=TARJETA, fg=TEXTO_SUAVE,
+                                width=4, anchor="w", font=(FUENTE, 8))
+            etiqueta.pack(side="left")
+            etiquetas_bn[campo] = etiqueta
+
+        # --- Point colour: retoque de un color elegido en la foto ---
+        tk.Label(marco_panel, text="POINT COLOUR", bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 8, "bold"), anchor="w").pack(
+            fill="x", pady=(10, 0)
+        )
+        fila_punto = tk.Frame(marco_panel, bg=TARJETA)
+        fila_punto.pack(fill="x", pady=(6, 0))
+        tk.Label(fila_punto, text="Colour", bg=TARJETA, fg=TEXTO_SUAVE,
+                 width=16, anchor="w", font=(FUENTE, 8)).pack(side="left")
+        boton_color_punto = tk.Button(
+            fila_punto, text="None", width=8, height=1, padx=2, pady=2,
+            font=(FUENTE, 8), bd=0, relief="flat",
+            highlightthickness=1, highlightbackground=BORDE,
+            highlightcolor=ACENTO, cursor="hand2", takefocus=0,
+            bg="#808080", activebackground="#808080",
+            command=self._elegir_color_punto,
+        )
+        boton_color_punto.pack(side="left", padx=(6, 6))
+        ttk.Button(
+            fila_punto, text="Pick on the photo",
+            command=lambda: self._activar_cuentagotas("point"),
+        ).pack(side="left")
+        etiquetas_punto = {}
+        for campo, texto in (
+            ("tono", "Hue"), ("saturacion", "Saturation"),
+            ("luminancia", "Luminance"), ("rango", "Range"),
+        ):
+            fila = tk.Frame(marco_panel, bg=TARJETA)
+            fila.pack(fill="x", pady=(6, 0))
+            tk.Label(fila, text=texto, bg=TARJETA, fg=TEXTO_SUAVE,
+                     width=16, anchor="w",
+                     font=(FUENTE, 8)).pack(side="left")
+            escala = tk.Scale(
+                fila, from_=0 if campo == "rango" else -100, to=100,
+                resolution=1, orient="horizontal",
+                variable=self.var_punto_color[campo], showvalue=0, length=170,
+                width=12, sliderlength=16, sliderrelief="flat",
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                highlightthickness=0, activebackground=ACENTO_CLARO,
+                command=lambda _v, c=campo: self._cambiar_punto(c),
+            )
+            escala.pack(side="left", padx=(6, 6))
+            escala.bind("<ButtonPress-1>", self._empezar_deslizador)
+            escala.bind("<ButtonRelease-1>", self._terminar_deslizador)
+            self._doble_cero(
+                escala, "punto", campo, self.var_punto_color[campo],
+                0 if campo == "rango" else -100, 100,
+            )
+            etiqueta = tk.Label(fila, text="0", bg=TARJETA, fg=TEXTO_SUAVE,
+                                width=4, anchor="w", font=(FUENTE, 8))
+            etiqueta.pack(side="left")
+            etiquetas_punto[campo] = etiqueta
 
         botones_colores = {}
         for titulo, colores in (
@@ -6871,8 +8460,16 @@ class App:
 
         panel = {
             "frame": marco_panel,
+            "combo_preset": combo_preset,
+            "etiqueta_intensidad": etiqueta_intensidad,
             "etiquetas_ajustes": etiquetas_ajustes,
             "etiquetas_efectos": etiquetas_efectos,
+            "etiquetas_mezclador": etiquetas_mezclador,
+            "etiquetas_gradacion": etiquetas_gradacion,
+            "botones_gradacion": botones_gradacion,
+            "etiquetas_bn": etiquetas_bn,
+            "boton_color_punto": boton_color_punto,
+            "etiquetas_punto": etiquetas_punto,
             "botones_colores": botones_colores,
             "etiquetas": {
                 "enderezar": etiqueta_enderezar,
@@ -6953,9 +8550,7 @@ class App:
         self.lienzo_vista_grande.bind(
             "<Double-Button-1>", self._alternar_zoom_grande
         )
-        self.lienzo_vista_grande.bind(
-            "<ButtonPress-1>", self._empezar_arrastre_grande
-        )
+        self.lienzo_vista_grande.bind("<ButtonPress-1>", self._apretar_vista_grande)
         self.lienzo_vista_grande.bind("<B1-Motion>", self._arrastrar_grande)
         self.lienzo_vista_grande.bind(
             "<ButtonRelease-1>", self._soltar_arrastre_grande
@@ -7009,6 +8604,16 @@ class App:
             "zoom": boton_zoom_grande,
         }
         self._fila_grande = fila_grande
+        fila_copia_grande = tk.Frame(columna, bg=TARJETA)
+        fila_copia_grande.pack(side="top", fill="x", pady=(4, 0))
+        ttk.Button(
+            fila_copia_grande, text="Copy adjustments",
+            command=self.copiar_ajustes,
+        ).pack(side="left")
+        ttk.Button(
+            fila_copia_grande, text="Paste adjustments",
+            command=self.pegar_ajustes,
+        ).pack(side="left", padx=(4, 0))
         zona = tk.Frame(columna, bg=TARJETA)
         zona.pack(side="top", fill="both", expand=True, pady=(8, 0))
         lienzo = tk.Canvas(
@@ -7078,6 +8683,7 @@ class App:
         self._grande_tam = (0, 0)
         self._grande_mirando = False
         self._grande_pan = None
+        self._grande_dibujo = None
         self._arrastrando_grande = False
         self._arrastre_grande_inicio = None
         self._item_grande = None
@@ -7228,6 +8834,7 @@ class App:
                     )
                 x = (vista_w - grande.width) // 2
                 y = (vista_h - grande.height) // 2
+            self._grande_dibujo = (x, y, grande.width, grande.height)
             self._foto_vista_grande = ImageTk.PhotoImage(grande)
             self.lienzo_vista_grande.itemconfigure(
                 self._item_grande, image=self._foto_vista_grande,
@@ -7238,7 +8845,10 @@ class App:
                 self._texto_grande, state="hidden"
             )
             self.lienzo_vista_grande.configure(
-                cursor="fleur" if zoom else ""
+                cursor=(
+                    "crosshair" if self._cuentagotas
+                    else ("fleur" if zoom else "")
+                )
             )
             extra = "  ·  100% · drag to move" if zoom else ""
             self.etiqueta_vista_grande.configure(
@@ -7298,6 +8908,7 @@ class App:
             y = -pan_y
         else:
             y = (vista_h - base.height) // 2
+        self._grande_dibujo = (x, y, base.width, base.height)
         try:
             self.lienzo_vista_grande.coords(self._item_grande, x, y)
         except tk.TclError:
@@ -7319,6 +8930,7 @@ class App:
             if not ventana.winfo_exists():
                 return
             self._grande_base = None
+            self._grande_dibujo = None
             self.lienzo_vista_grande.itemconfigure(
                 self._item_grande, state="hidden"
             )
@@ -7355,10 +8967,7 @@ class App:
         mirando_antes = self._mirando_antes and self._tiene_look(datos)
         parametros = self._parametros_foto(ruta)
         if mirando_antes:
-            parametros.update(
-                filtro="None", ajustes=None, efectos=None,
-                enderezar=0, perspectiva=0, bokeh=0, suavizar_piel=0,
-            )
+            parametros = parametros_sin_edicion(parametros)
         try:
             original = self._foto_para_vista(ruta)
             imagen = ajustar_imagen(
@@ -7742,6 +9351,20 @@ class App:
             datos["filtro"] != "None"
             or any(datos["ajustes"].values())
             or any(datos["efectos"].values())
+            or any(datos["bn_mezcla"].values())
+            or (bool(datos["preset"]) and datos["intensidad_preset"] > 0)
+            or any(
+                valor for banda in datos["mezclador"].values()
+                for valor in banda.values()
+            )
+            or any(
+                datos["gradacion"][fuerza]
+                for _zona, _texto, fuerza in ZONAS_GRADACION
+            )
+            or any(
+                datos["punto_color"][campo]
+                for campo in ("tono", "saturacion", "luminancia")
+            )
             or datos["enderezar"] != 0
             or datos["perspectiva"] != 0
             or datos["bokeh"] > 0
@@ -7866,10 +9489,7 @@ class App:
         mirando_antes = self._mirando_antes and self._tiene_look(datos)
         parametros = self._parametros_foto(ruta)
         if mirando_antes:
-            parametros.update(
-                filtro="None", ajustes=None, efectos=None,
-                enderezar=0, perspectiva=0, bokeh=0, suavizar_piel=0,
-            )
+            parametros = parametros_sin_edicion(parametros)
         try:
             original = self._foto_para_vista(ruta)
             if self._ventana_grande_visible():
@@ -7885,11 +9505,7 @@ class App:
                 # La caja de la vista previa es mucho más chica que la foto:
                 # los efectos se aplican a su medida. El tamaño real de la
                 # foto se calcula aparte, sin efectos, para la etiqueta.
-                medidas = dict(parametros)
-                medidas.update(
-                    filtro="None", ajustes=None, efectos=None, enderezar=0,
-                    perspectiva=0, bokeh=0, suavizar_piel=0,
-                )
+                medidas = parametros_sin_edicion(parametros)
                 ancho, alto = ajustar_imagen(
                     original, self.var_borde.get(), **medidas
                 ).size
@@ -7910,7 +9526,10 @@ class App:
             self._foto_vista = ImageTk.PhotoImage(imagen)
             self.lienzo_vista.configure(
                 image=self._foto_vista, text="",
-                cursor="fleur" if datos["zoom"] > 1.0001 else "",
+                cursor=(
+                    "crosshair" if self._cuentagotas
+                    else ("fleur" if datos["zoom"] > 1.0001 else "")
+                ),
             )
             self.caja_vista.configure(height=alto_vista)
             marcadas = len(seleccion)
@@ -7933,7 +9552,13 @@ class App:
                 notas.append(f"filter {datos['filtro']}")
             if datos["zoom"] > 1.0001:
                 notas.append(f"zoom {datos['zoom']:.1f}×")
-            if any(datos["ajustes"].values()) or any(datos["efectos"].values()):
+            if datos["preset"] and datos["intensidad_preset"] > 0:
+                notas.append(
+                    f"preset {datos['preset']} {datos['intensidad_preset']}%"
+                )
+            if (any(datos["ajustes"].values())
+                    or any(datos["efectos"].values())
+                    or any(datos["bn_mezcla"].values())):
                 notas.append("adjusted")
             if mirando_antes:
                 notas.append("original")
