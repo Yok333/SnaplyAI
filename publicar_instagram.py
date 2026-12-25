@@ -3357,6 +3357,9 @@ class App:
         self.caja_derecha = caja
         self.marco_vista_fija = fija
         self._ajustar_derecha = ajustar
+        self.lienzo_derecha = lienzo
+        self.marco_derecha = marco
+        self.raiz.bind("<MouseWheel>", self._rueda_columna_derecha, add="+")
         return fija, marco
 
     def _ventana_secundaria(self, titulo):
@@ -8709,11 +8712,9 @@ class App:
             except tk.TclError:
                 pass
 
-    def _rueda_panel_grande(self, evento):
-        """Sube o baja el panel de la ventana grande con la rueda del ratón."""
-        lienzo = getattr(self, "_lienzo_panel_grande", None)
-        dentro = getattr(self, "_dentro_panel_grande", None)
-        if self._ventana_efectos is None or lienzo is None or dentro is None:
+    def _desplazar_con_rueda(self, evento, lienzo, dentro):
+        """Desplaza con la rueda un panel con barra si el ratón está encima."""
+        if lienzo is None or dentro is None:
             return None
         widget = evento.widget
         en_panel = False
@@ -8749,6 +8750,24 @@ class App:
         except tk.TclError:
             pass
         return "break"
+
+    def _rueda_panel_grande(self, evento):
+        """Sube o baja el panel de la ventana grande con la rueda del ratón."""
+        if self._ventana_efectos is None:
+            return None
+        return self._desplazar_con_rueda(
+            evento,
+            getattr(self, "_lienzo_panel_grande", None),
+            getattr(self, "_dentro_panel_grande", None),
+        )
+
+    def _rueda_columna_derecha(self, evento):
+        """Sube o baja la columna de controles con la rueda del ratón."""
+        return self._desplazar_con_rueda(
+            evento,
+            getattr(self, "lienzo_derecha", None),
+            getattr(self, "marco_derecha", None),
+        )
 
     def _pintar_vista_grande(self, imagen, ruta, ancho, alto, mirando_antes):
         """Pinta en la ventana grande una copia de la foto ya ajustada."""

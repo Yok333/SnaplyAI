@@ -3,6 +3,72 @@
 What changed in each version of SnaplyAI. The app shows its version at the top
 of the window.
 
+## 2.5 — 2026-12-25
+
+- Presets: a new PRESETS block at the top of "Adjust & effects" has 24
+  ready looks in six groups (Colour, Film, B&W, Landscape, Portrait and
+  Style): Warm Glow, Teal & Orange, Faded Matte, Soft Skin, Bright &
+  Airy, High Contrast B&W and more. Choose the look in "Preset", look
+  only at one group or at your favourites in "Group", keep a look with
+  the "★ Favourite" box (the app saves your favourites in
+  "datos/ajustes.json"), and set its "Intensity" from 0 to 200 %.
+  A preset is a layer: it adds its light, colour and effects on top of
+  your bars and does not replace them. Some B&W presets also set the
+  filter ("B&W" or "Noir") and the black and white mix. Double-click
+  "Intensity" to go back to 100 %.
+- Light and colour bars: new "Exposure" (in steps of light: +50 doubles
+  the light and -50 takes half of it) and "Whites" (moves the very
+  lightest part of the photo). Highlights, Whites, Shadows and Blacks
+  now work on a smooth base of the photo (guided filter), so they do
+  not make halos at the edges.
+- New detail bars: "Texture" (force of the fine detail), "Focus mask"
+  (sharpens only the edges and the detail, not the flat zones) and
+  "Colour noise" (softens the colour specks and keeps the light). Focus
+  mask and Colour noise go from 0 to 100 and ignore negative values, as
+  Noise reduction.
+- Vibrance now works in OkLCh, a colour space where colour and light
+  changes look even in the whole photo, and takes care of the skin
+  tones: on skin, the change is softer than in the rest of the photo.
+- White balance eyedropper: under the bars, press "Pick grey on the
+  photo" and click a grey or neutral area of the photo (in the preview
+  or in "Big preview"). The app moves Temperature and Tint to make that
+  area neutral. Press the button again to turn the eyedropper off.
+- Colour mixer: a new COLOUR MIXER block changes Hue, Saturation and
+  Luminance (-100 to 100) of 8 colours one by one: Red, Orange, Yellow,
+  Green, Aqua, Blue, Purple and Magenta.
+- Colour grading: a new COLOUR GRADING block gives a colour to the
+  Shadows, Midtones and Highlights. Press the colour button of a zone to
+  choose the colour, and move its bar (0 to 100) to set how strong it
+  is. Each zone has its own colour, and each photo keeps its colours.
+- Black & White mix: a new BLACK & WHITE MIX block has "Red channel" and
+  "Blue channel" (-100 to 100). It changes how light or dark reds and
+  blues come out in black and white, and only works with the "B&W" or
+  "Noir" filter.
+- Point Colour: a new POINT COLOUR block changes one colour of the
+  photo. Press "Pick on the photo" and click the colour you want in the
+  photo, or press the colour button and choose it in the Windows colour
+  window. Then move Hue, Saturation and Luminance (-100 to 100), and
+  "Range" (0 to 100, 40 at first) to set how many close colours change
+  too. Point Colour works in OkLCh: Hue turns the colour, Saturation
+  raises or lowers how strong it is and Luminance changes only its
+  light.
+- "Copy adjustments" and "Paste adjustments": new buttons in the main
+  window (under the style buttons) and at the top of "Big preview".
+  "Copy adjustments" copies the filter, zoom, aspect ratio, the light
+  and colour bars, the effects, the preset with its intensity, the
+  colour mixer, the colour grading, the black and white mix and Point
+  Colour. Choose another photo and press "Paste adjustments". The turn,
+  mirror, straighten, perspective, bokeh and smooth skin of each photo
+  stay as they are. Undo brings the photo back.
+- "Before / After", and holding B, now also hides the preset, the
+  colour mixer, the colour grading, the black and white mix and Point
+  Colour. "Reset" puts all of them back to zero, with no preset.
+  "Apply to all" and the styles keep the new adjustments, and old styles
+  and drafts still load.
+- The adjustments stay in the draft and in the styles, one set for each
+  photo, and the app applies them when it shows the photo, posts it or
+  exports it: they are not destructive.
+
 ## 2.4 — 2026-12-21
 
 - Automatic backups: SnaplyAI saves a copy of the "datos" folder in the

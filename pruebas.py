@@ -2655,6 +2655,81 @@ class PruebaAjustesNuevosApp(BaseConApp):
         )
         self.assertEqual(self.pasos(), (4, 3))
 
+    def test_rueda_baja_la_columna_derecha(self):
+        app = self.app
+        self.assertIsNotNone(getattr(app, "lienzo_derecha", None))
+        self.assertIn("rueda", app.raiz.bind("<MouseWheel>"))
+
+        class LienzoFalso:
+            def __init__(self):
+                self.llamadas = []
+
+            def winfo_rootx(self):
+                return 800
+
+            def winfo_rooty(self):
+                return 100
+
+            def winfo_width(self):
+                return 380
+
+            def winfo_height(self):
+                return 500
+
+            def yview_scroll(self, pasos, unidad):
+                self.llamadas.append((pasos, unidad))
+
+        class Widget:
+            def __init__(self, master=None):
+                self.master = master
+
+        marco = Widget()
+        dentro = Widget(marco)
+        fuera = Widget()
+        lienzo = LienzoFalso()
+        with mock.patch.object(app, "lienzo_derecha", lienzo), \
+                mock.patch.object(app, "marco_derecha", marco):
+            # La rueda sobre un control de la columna la desplaza.
+            evento = SimpleNamespace(
+                widget=dentro, delta=-120, x_root=0, y_root=0
+            )
+            self.assertEqual(app._rueda_columna_derecha(evento), "break")
+            self.assertEqual(lienzo.llamadas[-1], (3, "units"))
+            evento = SimpleNamespace(
+                widget=dentro, delta=120, x_root=0, y_root=0
+            )
+            self.assertEqual(app._rueda_columna_derecha(evento), "break")
+            self.assertEqual(lienzo.llamadas[-1], (-3, "units"))
+            # Con el foco fuera, el puntero encima de la columna la mueve.
+            evento = SimpleNamespace(
+                widget=fuera, delta=-120, x_root=900, y_root=300
+            )
+            self.assertEqual(app._rueda_columna_derecha(evento), "break")
+            self.assertEqual(lienzo.llamadas[-1], (3, "units"))
+            # Con el puntero fuera, o sin giro, no cambia nada.
+            antes = list(lienzo.llamadas)
+            for x, delta in ((100, -120), (900, 0)):
+                with self.subTest(x=x, delta=delta):
+                    evento = SimpleNamespace(
+                        widget=fuera, delta=delta, x_root=x, y_root=300
+                    )
+                    self.assertIsNone(app._rueda_columna_derecha(evento))
+            self.assertEqual(lienzo.llamadas, antes)
+        # La ventana grande usa el mismo desplazamiento.
+        with mock.patch.object(app, "_ventana_efectos", object()), \
+                mock.patch.object(app, "_lienzo_panel_grande", lienzo), \
+                mock.patch.object(app, "_dentro_panel_grande", marco):
+            evento = SimpleNamespace(
+                widget=dentro, delta=-120, x_root=0, y_root=0
+            )
+            self.assertEqual(app._rueda_panel_grande(evento), "break")
+            self.assertEqual(lienzo.llamadas[-1], (3, "units"))
+        with mock.patch.object(app, "_ventana_efectos", None):
+            evento = SimpleNamespace(
+                widget=dentro, delta=-120, x_root=0, y_root=0
+            )
+            self.assertIsNone(app._rueda_panel_grande(evento))
+
 
 class FalsoClienteInstagram:
     """Cliente de Instagram falso: publica o falla sin usar la red."""

@@ -9,7 +9,7 @@ Publish photos to Instagram from Windows, with a white border and your signature
 <p align="center"><i>The SnaplyAI window: your photos, the preview with the white border
 and the signature, the text of the post, and the publish options.</i></p>
 
-Current version: **2.4**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
+Current version: **2.5**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
 version at the top of the window, and tells you when a newer one is on GitHub.
 
 ## Download and install
@@ -83,6 +83,17 @@ new programs that few people have downloaded yet.
   look (B&W, Sepia, Warm, Cool, Vivid, Fade, Drama or Noir). The post
   goes out with the filter, and the border and the signature stay the
   same.
+- Ready look presets in **Adjust & effects**: 24 looks in six groups
+  (Colour, Film, B&W, Landscape, Portrait, Style), with a **★ Favourite**
+  box, a group list and an **Intensity** bar from 0 to 200 %. A preset
+  adds its look on top of your bars and does not change them.
+- More light and colour: **Exposure** and **Whites** bars, a colour mixer
+  of 8 colours (hue, saturation and light for each colour), colour
+  grading for shadows, midtones and lights, a black and white mix with
+  red and blue channels, **Point Colour** to change one colour of the
+  photo, and a white balance eyedropper (**Pick grey on the photo**).
+- **Copy adjustments** and **Paste adjustments**: copy the edit of one
+  photo and paste it on another photo.
 - Edit the photo in the preview: zoom and drag to frame it, light and
   colour bars, effects, straighten, border colour and frame,
   background, your own image as signature and a local retouch (bokeh,
@@ -130,8 +141,9 @@ signature stay as always. **Reset** puts the photo and the filter back,
 and each photo keeps its own filter in the draft.
 
 Press and hold **Before / After**, next to Filter, to see the original
-photo, with no filter, bars, effects, straighten or retouch, while
-you hold the button. When you let go, the edited photo comes back. It
+photo, with no filter, bars, effects, preset, colour mixer, colour
+grading, black and white mix, Point Colour, straighten or retouch,
+while you hold the button. When you let go, the edited photo comes back. It
 only changes the preview: the post goes out with the edit.
 
 **Frame it.** Move the **Zoom** bar from 1× to 3× and drag the photo in
@@ -140,8 +152,9 @@ the preview to choose the part you want. Double-click the photo, or press
 
 **The photo stays in view.** The photo of the preview stays fixed at the
 top of the right column. The controls, below it in the **EDIT PHOTO**
-block, scroll with their own bar: you can move the bars of **Adjust &
-effects** and see the photo at the same time. If the window is low, the
+block, scroll with their own bar or with the mouse wheel over them: you
+can move the bars of **Adjust & effects** and see the photo at the same
+time. If the window is low, the
 photo gets smaller to leave room for the controls.
 
 **Adjust & effects.** Press **Adjust & effects ▸**, under **Save style**,
@@ -160,6 +173,18 @@ the whole photo again. Move the mouse wheel over the panel on the right
 to see the last effects and the local retouch. Close it with the X: the
 photo keeps its changes. The panel has:
 
+- **Presets**: at the top of the panel, 24 ready looks in six groups
+  (Colour, Film, B&W, Landscape, Portrait, Style), such as **Warm Glow**,
+  **Teal & Orange**, **Faded Matte**, **Soft Skin**, **Bright & Airy**
+  and **High Contrast B&W**. **Preset** chooses the look (**None**
+  leaves the photo as it was); **Group** shows all the looks, your
+  favourites or one group; **★ Favourite** keeps the look in
+  **Favourites**; **Intensity** goes from 0 to 200 % (100 % at first,
+  double-click to go back). A preset does not change your bars: it adds
+  its light, colour and effects on top of them, and some B&W looks also
+  set the filter (**B&W** or **Noir**) and the black and white mix. Each
+  photo keeps its own preset; **Reset** turns it off and **Before /
+  After** (or holding **B**) shows the photo without it.
 - **Straighten**: from -15° to +15°.
 - **Perspective**: from -100 to 100. Corrects tilted lines: a
   positive value makes the top wider; a negative value makes the
@@ -171,17 +196,27 @@ photo keeps its changes. The panel has:
 - **Auto light**: one press looks at the histogram and moves
   **Brightness** and **Contrast** to stretch the lights and the
   shadows and centre the light.
-- **Brightness, Contrast, Highlights, Shadows, Blacks, Saturation,
-  Vibrance, Temperature, Tint, Hue, Sharpness, Clarity, Dehaze, Noise
-  reduction**: from -100 to 100. 0 leaves the photo as it was.
-  **Highlights** lowers or raises the very light zones; **Blacks**
-  lifts the blacks (matte look) or deepens them; **Vibrance** raises
-  the muted colours and takes care of the skin; **Tint** moves the
-  colour between green and magenta; **Hue** turns all the colours
-  round the colour wheel; **Clarity** gives force to textures (local
-  contrast); **Dehaze** takes away the grey veil of foggy or low-light
-  photos (a negative value adds haze); **Noise reduction** (0 to 100)
-  softens the grain of dark photos and keeps the edges.
+- **Exposure, Brightness, Contrast, Highlights, Whites, Shadows, Blacks,
+  Saturation, Vibrance, Temperature, Tint, Hue, Texture, Sharpness,
+  Focus mask, Clarity, Dehaze, Colour noise, Noise reduction**: from
+  -100 to 100. 0 leaves the photo as it was. **Exposure** works in steps
+  of light: +50 doubles the light and -50 takes half of it;
+  **Highlights** lowers or raises the very light zones; **Whites**
+  moves the very lightest zones; **Blacks** lifts the blacks (matte
+  look) or deepens them; Highlights, Whites, Shadows and Blacks work on
+  a smooth base of the photo, so they do not make halos at the edges;
+  **Vibrance** raises the muted colours and takes care of the skin (it
+  works in OkLCh, a colour space where colour changes look even in the
+  whole photo); **Tint** moves the colour between green and magenta; **Hue** turns all
+  the colours round the colour wheel; **Texture** gives force to the
+  fine detail; **Focus mask** sharpens only the edges and the detail
+  and leaves the flat zones out; **Clarity** gives force to textures
+  (local contrast); **Dehaze** takes away the grey veil of foggy or
+  low-light photos (a negative value adds haze); **Colour noise** (0 to
+  100) softens the colour specks and keeps the light; **Noise
+  reduction** (0 to 100) softens the grain of dark photos and keeps the
+  edges. Focus mask, Colour noise and Noise reduction go from 0 to 100
+  and ignore negative values.
 - **Vignette, Grain, Glow, Light leak, Split tone, Tilt-shift,
   Chromatic, Soft focus, Duotone, Dust & scratches, Color pop, Prism,
   VHS**: from 0 to 100. **Light leak**
@@ -203,6 +238,29 @@ photo keeps its changes. The panel has:
   for Duotone, **Keep** for Color pop, **Colour** for Light leak — and
   choose your own colours with the Windows colour window. Each photo
   keeps its colours, and they go with **Apply to all** and the styles.
+- **White balance**: press **Pick grey on the photo** and click a grey
+  or neutral area of the photo in the preview or in **Big preview**.
+  SnaplyAI moves **Temperature** and **Tint** to make that area
+  neutral. Press the button again to turn the eyedropper off.
+- **Colour mixer**: choose one of the 8 colours (**Red, Orange, Yellow,
+  Green, Aqua, Blue, Purple, Magenta**) and move **Hue**,
+  **Saturation** and **Luminance** (-100 to 100) to change only that
+  colour.
+- **Colour grading**: **Shadows**, **Midtones** and **Highlights**.
+  Press the colour square of a zone to choose its colour and move its
+  bar (0 to 100) to set how strong the tint is. Each photo keeps its
+  colours.
+- **Black & White mix**: **Red channel** and **Blue channel** (-100 to
+  100) make reds and blues come out lighter or darker in black and
+  white. It only works with the **B&W** or **Noir** filter.
+- **Point Colour**: press **Pick on the photo** and click the colour
+  you want to change in the photo, or press the **Colour** button and
+  choose it in the Windows colour window. Then move **Hue**,
+  **Saturation** and **Luminance** (-100 to 100) and **Range** (0 to
+  100, 40 at first: how many close colours change too). Point Colour
+  works in OkLCh, a colour space where the change of colour and light
+  looks even: Hue turns the colour, Saturation raises or lowers how
+  strong it is and Luminance changes its light.
 - **Local retouch**: **Bokeh** (from 0 to 100) blurs the background
   around the centre and keeps the centre sharp, like a portrait lens.
   **Smooth skin** softens skin tones and keeps the edges. Both work on
@@ -210,10 +268,22 @@ photo keeps its changes. The panel has:
   network. Bokeh works best when the subject is in the centre of the
   photo.
 
-Double-click any bar in the panel to send it back to 0.
+Double-click any bar in the panel to send it back to 0. Double-click
+**Intensity**, in PRESETS, to go back to 100 %.
+
+**Copy the adjustments of a photo.** **Copy adjustments** and **Paste
+adjustments** are in the main window, under the style buttons, and at
+the top of **Big preview**, next to **Apply to all**. Choose a photo
+and press **Copy adjustments**, choose another photo and press **Paste
+adjustments**: the photo gets the filter, the zoom, the aspect ratio,
+the bars, the effects, the preset and its intensity, the colour mixer,
+the colour grading, the black and white mix and Point Colour. The turn,
+mirror, straighten, perspective, bokeh and smooth skin of each photo
+stay as they are. **Undo** brings the photo back.
 
 **Reset** puts the photo back as it was: turn, mirror, straighten,
-perspective, filter, zoom, bars, effects, aspect ratio and retouch.
+perspective, filter, zoom, bars, effects, preset, colour mixer, colour
+grading, black and white mix, Point Colour, aspect ratio and retouch.
 
 **Undo, Redo, Apply to all and styles.** **Undo** and **Redo**, under the
 Zoom bar, go back and forward in the whole look: the edit of each photo,
@@ -224,7 +294,8 @@ photo keeps its own turn, mirror, straighten, perspective and retouch.
 One **Undo** after **Apply to all** or after a style brings every photo,
 the frame and the signature back.
 **Save style** saves the look with a name in `datos/estilos.json`: the
-edit (filter, zoom, bars, effects, colours and aspect ratio), the frame
+edit (filter, zoom, bars, effects, colours, preset, colour mixer, colour
+grading, black and white mix, Point Colour and aspect ratio), the frame
 (the white border, its thickness and the Polaroid style), the border
 colour, the background and the signature (text or image, position,
 size, font and opacity). The **Style** list gives it to another photo:
