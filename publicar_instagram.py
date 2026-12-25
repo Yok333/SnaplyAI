@@ -114,6 +114,8 @@ BORRADOR_FILE = DATA_DIR / "borrador.json"
 ESTILOS_FILE = DATA_DIR / "estilos.json"
 TEXTOS_FILE = DATA_DIR / "textos.json"
 ACTIVIDAD_FILE = DATA_DIR / "actividad.txt"
+ERROR_LOG_FILE = DATA_DIR / "error.log"
+ERROR_LOG_MAX = 200_000      # bytes antes de pasar el registro a error.old.log
 ENTRADA_FILE = DATA_DIR / "entrada.txt"
 MAX_POSTS_DIA = 20       # posts al día antes de esperar a mañana
 DIAS_AUTO = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -2569,6 +2571,96 @@ def _apuntar_actividad(texto):
         pass
 
 
+def registrar_error(origen, error=None):
+    """Apunta un fallo en datos/error.log, con la version y la traza.
+
+    Devuelve la ruta del archivo, o None si no se pudo escribir.
+    """
+    archivo = Path(ERROR_LOG_FILE)
+    if isinstance(error, BaseException):
+        traza = "".join(traceback.format_exception(
+            type(error), error, error.__traceback__
+        ))
+    elif isinstance(error, tuple) and len(error) == 3:
+        traza = "".join(traceback.format_exception(*error))
+    else:
+        traza = str(error or "unknown error")
+    python = ".".join(str(parte) for parte in sys.version_info[:3])
+    cabecera = (
+        f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}  SnaplyAI {VERSION}  "
+        f"Python {python}  ({origen}) ---"
+    )
+    try:
+        archivo.parent.mkdir(parents=True, exist_ok=True)
+        if archivo.exists() and archivo.stat().st_size > ERROR_LOG_MAX:
+            archivo.replace(archivo.with_name("error.old.log"))
+        with archivo.open("a", encoding="utf-8", errors="replace") as salida:
+            salida.write(cabecera + "\n" + traza.rstrip() + "\n\n")
+    except OSError:
+        return None
+    return archivo
+
+
+def _avisar_error(titulo, texto, raiz=None):
+    """Muestra un aviso de error en la ventana o con el cartel de Windows."""
+    if raiz is not None:
+        try:
+            messagebox.showerror(titulo, texto, parent=raiz)
+            return
+        except Exception:  # noqa: BLE001 - sin ventana, va el cartel de Windows
+            pass
+    try:
+        ctypes.windll.user32.MessageBoxW(None, texto, titulo, 0x10)
+    except (OSError, AttributeError):
+        pass
+
+
+_ERROR_AVISADO = False
+
+
+def instalar_registro_errores(raiz=None):
+    """Apunta los fallos no controlados y avisa una vez en la ventana.
+
+    Cambia los manejadores de errores de Python, de los hilos y de tkinter.
+    Se llama una vez al abrir la app, con la ventana principal ya creada.
+    """
+    global _ERROR_AVISADO
+    _ERROR_AVISADO = False
+
+    def en_ventana(tipo, valor, traza):
+        global _ERROR_AVISADO
+        ruta = registrar_error("ventana", (tipo, valor, traza))
+        if not _ERROR_AVISADO:
+            _ERROR_AVISADO = True
+            _avisar_error(
+                "SnaplyAI",
+                "SnaplyAI found an error and saved the details in:\n"
+                f"{ruta or 'datos/error.log'}\n\n"
+                "The app will keep running. If it does not work well, "
+                "close it and open it again.",
+                raiz,
+            )
+
+    def en_programa(tipo, valor, traza):
+        registrar_error("programa", (tipo, valor, traza))
+        try:
+            sys.__excepthook__(tipo, valor, traza)
+        except Exception:  # noqa: BLE001 - sin consola no hay donde escribir
+            pass
+
+    def en_hilo(datos):
+        nombre = getattr(getattr(datos, "thread", None), "name", "")
+        registrar_error(
+            f"hilo {nombre}".strip(),
+            (datos.exc_type, datos.exc_value, datos.exc_traceback),
+        )
+
+    sys.excepthook = en_programa
+    threading.excepthook = en_hilo
+    if raiz is not None:
+        raiz.report_callback_exception = en_ventana
+
+
 def segundos_hasta_manana(margen=120):
     """Segundos que faltan para pasada la medianoche, más un margen."""
     ahora = time.localtime()
@@ -2831,6 +2923,23 @@ def hacer_copia_automatica(ahora=None):
     return destino
 
 
+def copiar_copia_a_carpeta(ruta, carpeta):
+    """Copia una copia automatica a otra carpeta y deja las 3 mas nuevas."""
+    origen = Path(ruta)
+    destino_dir = Path(carpeta)
+    if destino_dir.resolve() == origen.parent.resolve():
+        raise OSError("the extra folder is the copias folder")
+    destino_dir.mkdir(parents=True, exist_ok=True)
+    destino = destino_dir / origen.name
+    numero = 2
+    while destino.exists():
+        destino = destino_dir / f"{origen.stem}-{numero}.zip"
+        numero += 1
+    shutil.copy2(origen, destino)
+    _conservar_copias(destino_dir)
+    return destino
+
+
 def fecha_copia(nombre):
     """Convierte datos-2026-12-24_090000.zip en '2026-12-24 09:00'."""
     texto = Path(nombre).stem
@@ -3000,6 +3109,7 @@ class App:
         self._id_auto = None
         self._id_copia = None
         self._copia_auto = ""
+        self._carpeta_copia_extra = ""
         self._copia_haciendo = False
         self._copia_pendiente = None
         self._cargando_ajustes = False
@@ -4840,6 +4950,7 @@ class App:
             self.var_auto_dias[clave].set(indice in elegidos)
         self._auto_hecho = str(ajustes.get("auto_hecho", ""))
         self._copia_auto = str(ajustes.get("copia_auto", "") or "")
+        self._carpeta_copia_extra = str(ajustes.get("copia_extra", "") or "")
         self.var_tray.set(bool(ajustes.get("tray", False)))
         self._auto_fallido = str(ajustes.get("auto_fallido", "") or "")
         self._motivo_auto = str(ajustes.get("motivo_auto", "") or "")
@@ -4989,6 +5100,7 @@ class App:
             "auto_hecho": self._auto_hecho,
             "auto_fallido": self._auto_fallido,
             "copia_auto": self._copia_auto,
+            "copia_extra": self._carpeta_copia_extra,
             "motivo_auto": self._motivo_auto,
             "tray": self.var_tray.get(),
             "ventana": self._ventana_actual(),
@@ -6275,22 +6387,38 @@ class App:
         self._copia_haciendo = True
         threading.Thread(
             target=self._copiar_en_hilo,
-            args=(ahora, str(para_actualizar or "")),
+            args=(
+                ahora, str(para_actualizar or ""),
+                str(self._carpeta_copia_extra or ""),
+            ),
             daemon=True,
         ).start()
         return True
 
-    def _copiar_en_hilo(self, ahora, actualizar=""):
+    def _copiar_en_hilo(self, ahora, actualizar="", extra=""):
         """Hace la copia en un hilo, sin tocar la interfaz, y avisa por la cola."""
         dato = {
             "fecha": ahora.strftime("%Y-%m-%d"),
             "destino": "",
+            "extra": "",
+            "aviso": "",
             "error": "",
             "actualizar": bool(actualizar),
             "ruta": actualizar,
         }
         try:
-            dato["destino"] = str(hacer_copia_automatica(ahora))
+            destino = hacer_copia_automatica(ahora)
+            dato["destino"] = str(destino)
+            if extra:
+                try:
+                    dato["extra"] = str(
+                        copiar_copia_a_carpeta(destino, extra)
+                    )
+                except OSError as error:
+                    dato["aviso"] = (
+                        "the copy to the extra folder could not be saved: "
+                        f"{error}"
+                    )
         except Exception as error:  # noqa: BLE001 - se avisa por la cola
             dato["error"] = mensaje_claro(error)
         self.cola.put(("copia", dato))
@@ -6335,6 +6463,12 @@ class App:
             )
             self._guardar_ajustes()
             self.escribir(f"Automatic backup saved: {destino}")
+            extra = str(dato.get("extra") or "")
+            if extra:
+                self.escribir(f"Automatic backup copied to: {extra}")
+            aviso = str(dato.get("aviso") or "")
+            if aviso:
+                self.escribir(f"Automatic backup: {aviso}")
         elif not actualizar:
             self.escribir(f"Automatic backup: {error}")
         if self._copia_pendiente is not None:
@@ -6442,6 +6576,27 @@ class App:
                 marco, text="There are no automatic backups yet.",
                 bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 9),
             ).pack(anchor="w", pady=(0, 8))
+        extra = tk.Frame(marco, bg=TARJETA)
+        extra.pack(fill="x", pady=(12, 0))
+        tk.Label(
+            extra, text="Extra folder for automatic backups:", bg=TARJETA,
+            fg=TEXTO, font=(FUENTE, 9, "bold"),
+        ).pack(anchor="w")
+        self._etiqueta_copia_extra = tk.Label(
+            extra, text=self._texto_copia_extra(), bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 9), anchor="w", justify="left", wraplength=430,
+        )
+        self._etiqueta_copia_extra.pack(anchor="w", pady=(2, 4))
+        fila_extra = tk.Frame(extra, bg=TARJETA)
+        fila_extra.pack(anchor="w")
+        ttk.Button(
+            fila_extra, text="Choose folder...",
+            command=lambda: self._elegir_carpeta_copia_extra(ventana),
+        ).pack(side="left")
+        ttk.Button(
+            fila_extra, text="No extra folder",
+            command=lambda: self._elegir_carpeta_copia_extra(ventana, ""),
+        ).pack(side="left", padx=(6, 0))
         botones = tk.Frame(marco, bg=TARJETA)
         botones.pack(fill="x", pady=(12, 0))
         ttk.Button(
@@ -6458,6 +6613,60 @@ class App:
         except tk.TclError:
             pass
         self.raiz.wait_window(ventana)
+
+    def _texto_copia_extra(self):
+        """Texto de la carpeta extra de copias automaticas."""
+        return self._carpeta_copia_extra or "No extra folder"
+
+    def _elegir_carpeta_copia_extra(self, ventana=None, carpeta=None):
+        """Elige la carpeta extra de copias automaticas, o la quita."""
+        padre = ventana or self.raiz
+        if carpeta is None:
+            elegida = filedialog.askdirectory(
+                title="Choose a folder for the automatic backups",
+                parent=padre,
+            )
+            if not elegida:
+                return
+            carpeta = elegida
+        if carpeta:
+            try:
+                destino = Path(carpeta).resolve()
+                datos = Path(DATA_DIR).resolve()
+                copias = Path(BACKUPS_DIR).resolve()
+            except OSError:
+                destino = Path(carpeta)
+                datos = Path(DATA_DIR)
+                copias = Path(BACKUPS_DIR)
+            if (destino == datos or datos in destino.parents
+                    or destino == copias):
+                self.escribir(
+                    "The extra backup folder must be outside datos and copias."
+                )
+                messagebox.showinfo(
+                    "Extra backup folder",
+                    "Choose a folder outside the datos folder and the "
+                    "copias folder.",
+                    parent=padre,
+                )
+                return
+        self._carpeta_copia_extra = str(carpeta or "")
+        self._guardar_ajustes()
+        etiqueta = getattr(self, "_etiqueta_copia_extra", None)
+        if etiqueta is not None:
+            try:
+                etiqueta.configure(text=self._texto_copia_extra())
+            except tk.TclError:
+                pass
+        if self._carpeta_copia_extra:
+            self.escribir(
+                "Automatic backups will also be copied to "
+                f"{self._carpeta_copia_extra}"
+            )
+        else:
+            self.escribir(
+                "Automatic backups are no longer copied to an extra folder"
+            )
 
     def _restaurar_archivo(self, ventana=None):
         """Deja elegir cualquier .zip y lo restaura."""
@@ -11544,27 +11753,40 @@ def main():
             entregar_a_la_abierta(iniciales)
         if not avisar_mostrar():
             traer_al_frente()
-        return
-    crear_evento_mostrar()
+        return 0
     raiz = None
-    if TkinterDnD is not None:
-        try:
-            raiz = TkinterDnD.Tk()
-        except Exception:  # noqa: BLE001 - sin arrastrar y soltar, pero con ventana
-            raiz = None
-    if raiz is None:
-        raiz = tk.Tk()
-    raiz.configure(bg=FONDO)
-    iniciales = [
-        argumento for argumento in sys.argv[1:]
-        if Path(argumento).suffix.lower() in SUFIJOS
-    ]
-    app = App(raiz, iniciales)
-    barra_titulo_oscuro(raiz)
-    if pedir_bandeja(sys.argv[1:]):
-        raiz.after(300, app._a_tray)
-    raiz.mainloop()
+    try:
+        crear_evento_mostrar()
+        if TkinterDnD is not None:
+            try:
+                raiz = TkinterDnD.Tk()
+            except Exception:  # noqa: BLE001 - sin arrastrar y soltar, pero con ventana
+                raiz = None
+        if raiz is None:
+            raiz = tk.Tk()
+        raiz.configure(bg=FONDO)
+        instalar_registro_errores(raiz)
+        iniciales = [
+            argumento for argumento in sys.argv[1:]
+            if Path(argumento).suffix.lower() in SUFIJOS
+        ]
+        app = App(raiz, iniciales)
+        barra_titulo_oscuro(raiz)
+        if pedir_bandeja(sys.argv[1:]):
+            raiz.after(300, app._a_tray)
+        raiz.mainloop()
+    except Exception as error:  # noqa: BLE001 - arranque: se apunta y se avisa
+        ruta = registrar_error("inicio", error)
+        _avisar_error(
+            "SnaplyAI",
+            "SnaplyAI could not start.\n\n"
+            f"{error}\n\n"
+            f"The details are in:\n{ruta or 'datos/error.log'}",
+            raiz,
+        )
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

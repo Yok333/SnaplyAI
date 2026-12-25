@@ -815,6 +815,16 @@ installer: it opens the release page so you can download it yourself. If
 the installer is an older one, it opens its window: press "Install". Your
 photos, texts and settings stay in the "datos" folder.
 
+Without a window (for scripts), these commands work the same:
+
+    "SnaplyAI Setup.exe" --quiet
+    "SnaplyAI Setup.exe" --update --dest "C:\Users\you\AppData\Local\Programs\SnaplyAI"
+    "Uninstall SnaplyAI.exe" --uninstall --quiet
+
+Add "--no-desktop" to skip the Desktop shortcut, and "--dest <folder>" to
+install in another folder. Add "--remove-data" to the quiet uninstall to
+delete the saved data too; without it, the "datos" folder stays.
+
 
 One copy at a time
 ------------------
@@ -928,6 +938,15 @@ current "datos" folder in "copias", so the restore can be undone. It replaces
 what you have now, and it asks first. Close the app and open it again after a
 restore. Backups contain your session: keep them private.
 
+In the same window you can choose an extra folder for the automatic backups,
+for example a folder that your cloud app copies to another computer, with
+"Choose folder...". After each automatic backup, SnaplyAI copies the .zip to
+that folder too and keeps the last 3 copies there. "Activity" says
+"Automatic backup copied to: ..." when it works. If the copy to the extra
+folder fails, the backup in "copias" is still saved and "Activity" shows a
+warning. "No extra folder" turns it off. The extra folder must be outside
+"datos" and "copias".
+
 
 Activity in a file
 ------------------
@@ -935,6 +954,12 @@ Everything in "Activity" also goes to "datos/actividad.txt", with the date
 and the time. When the file is larger than 1 MB, the app moves it to
 "actividad.old.txt" and starts a new one. This helps when a post fails and
 you want to know why.
+
+If something fails inside the app, SnaplyAI also saves the date, the version,
+the Python version and the details of the failure in "datos/error.log", and
+shows a short message. When the file is larger than 200 KB, the app moves it
+to "error.old.log" and starts a new one. If the app cannot open at all, it
+shows a message with the path of the file and closes.
 
 
 On the phone (Android)
@@ -963,7 +988,10 @@ android/                The Android project, to build the app again.
 integracion_lightroom/  The Lightroom Classic plugin and its steps.
 publicar_instagram.py   The source code (not needed to use the app).
 iniciar.bat             Opens the source code. Needs Python.
-requirements.txt        Libraries for the source code.
+requirements.txt        Libraries for the source code, with fixed versions.
+requirements-build.txt  The same libraries and PyInstaller, to build the .exe.
+humo_release.ps1        Smoke test of an installer before publishing it.
+PRUEBA_RELEASE.md       Steps to check an installer before publishing it.
 
 
 License

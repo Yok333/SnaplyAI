@@ -3,6 +3,37 @@
 What changed in each version of SnaplyAI. The app shows its version at the top
 of the window.
 
+## Unreleased
+
+- Versions: the libraries in requirements.txt, and PyInstaller in the new
+  requirements-build.txt, are fixed to exact versions. The fixed tests run
+  on Python 3.12 and 3.14. The `copias` folder, with automatic backups made
+  from the source code, is not sent to git.
+- Error log: if something fails, SnaplyAI saves the date, the version, the
+  Python version and the trace in `datos/error.log` (the old file goes to
+  `error.old.log` when it passes 200 KB) and shows a short message. A
+  failure at startup shows a message and closes; a failure in the window
+  keeps the app open and shows the message once.
+- Extra backup folder: in "Restore a backup" you can choose a second
+  folder. Each automatic backup is copied there too, and that folder keeps
+  the last 3 copies. If the copy to that folder fails, the local backup is
+  still saved and "Activity" shows a warning. The folder must be outside
+  `datos` and `copias`.
+- Installer: `SnaplyAI Setup.exe --quiet` installs without a window
+  (`--no-desktop` and `--dest <folder>` are optional), and
+  `Uninstall SnaplyAI.exe --uninstall --quiet` removes SnaplyAI without a
+  window. With `--remove-data` it deletes the saved data too; without it,
+  `datos` stays, as the checkbox in the uninstaller says. The uninstaller
+  no longer deletes `datos` when the checkbox is not ticked.
+- Fixed tests: new tests for the error log, the extra backup folder, the
+  "Close SnaplyAI" window and its three buttons, closing completely or to
+  the tray, the tray menu, the main window shortcuts, and the installer
+  without a window (it keeps `datos` when you do not ask to delete them).
+- Release smoke test: new `humo_release.ps1` script and
+  `PRUEBA_RELEASE.md` checklist: silent install, files, shortcuts, Apps
+  entry, update over the install keeping `datos`, open the app, and quiet
+  uninstall.
+
 ## 2.5 — 2026-12-25
 
 - Presets: a new PRESETS block at the top of "Adjust & effects" has 24

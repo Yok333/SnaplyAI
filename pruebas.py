@@ -31,6 +31,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import publicar_instagram as pi  # noqa: E402
+import instalador as ins  # noqa: E402
 
 EFECTOS_ESPERADOS = [
     "vineta", "grano", "resplandor", "fuga_luz", "split_toning",
@@ -1338,6 +1339,7 @@ class BaseConApp(unittest.TestCase):
         "SESSION_FILE", "USER_FILE", "PASSWORD_FILE", "AJUSTES_FILE",
         "POSTED_FILE", "POSTS_FILE", "HUELLAS_FILE", "BORRADOR_FILE",
         "ESTILOS_FILE", "TEXTOS_FILE", "ACTIVIDAD_FILE", "ENTRADA_FILE",
+        "ERROR_LOG_FILE",
     )
 
     @classmethod
@@ -2817,6 +2819,7 @@ class BaseConFalsos(BaseConApp):
         app._tamano_instalador = 0
         app._hash_instalador = ""
         app._copia_auto = ""
+        app._carpeta_copia_extra = ""
         app._copia_haciendo = False
         app._copia_pendiente = None
         app._id_copia = None
@@ -2868,7 +2871,7 @@ class BaseConFalsos(BaseConApp):
         app.entrada_firma.delete(0, "end")
         app.texto.delete("1.0", "end")
         for ruta in (pi.POSTED_FILE, pi.HUELLAS_FILE, pi.POSTS_FILE,
-                     pi.SESSION_FILE, pi.BORRADOR_FILE):
+                     pi.SESSION_FILE, pi.BORRADOR_FILE, pi.ERROR_LOG_FILE):
             ruta.unlink(missing_ok=True)
         self.avisos = []
         self.finales = []
@@ -4311,6 +4314,132 @@ class PruebaCopias(BaseConFalsos):
         self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 2)
         self.assertEqual(self.dialogos, [])
 
+    def test_carpeta_extra_recibe_la_copia_y_conserva_tres(self):
+        app = self.app
+        extra = self._tmp / "nube"
+        app._carpeta_copia_extra = str(extra)
+        for dia in range(5):
+            with mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+                self.assertTrue(
+                    app._copia_semanal(self.reloj + timedelta(days=7 * dia))
+                )
+                self.atender_cola()
+        texto = app.registro.get("1.0", "end")
+        self.assertIn("Automatic backup copied to:", texto)
+        self.assertIn(str(extra), texto)
+        en_extra = sorted(extra.glob("datos-*.zip"))
+        en_copias = sorted(self.copias.glob("datos-*.zip"))
+        self.assertEqual(len(en_extra), 3)
+        self.assertEqual([r.name for r in en_extra], [r.name for r in en_copias])
+        self.assertEqual(
+            json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8")).get(
+                "copia_extra"
+            ),
+            str(extra),
+        )
+
+    def test_falla_la_carpeta_extra_solo_es_un_aviso(self):
+        app = self.app
+        app._carpeta_copia_extra = str(self._tmp / "nube" / "sub")
+        self.dialogos.clear()
+        with mock.patch.object(pi, "copiar_copia_a_carpeta",
+                               side_effect=OSError("disco lleno")), \
+             mock.patch.object(pi.threading, "Thread", HiloEnLinea):
+            self.assertTrue(app._copia_semanal(self.reloj))
+            self.atender_cola()
+        self.assertFalse(app._copia_haciendo)
+        self.assertEqual(app._copia_auto, "2026-12-24")
+        self.assertEqual(len(list(self.copias.glob("datos-*.zip"))), 1)
+        texto = app.registro.get("1.0", "end")
+        self.assertIn("Automatic backup saved:", texto)
+        self.assertIn("extra folder could not be saved: disco lleno", texto)
+        self.assertEqual(self.dialogos, [])
+
+    def test_copiar_copia_a_carpeta_no_pisa_ni_toca_ajenos(self):
+        extra = self._tmp / "copia_extra"
+        extra.mkdir(parents=True, exist_ok=True)
+        (extra / "mia.zip").write_bytes(b"no tocar")
+        ruta = pi.hacer_copia_automatica(self.reloj)
+        primera = pi.copiar_copia_a_carpeta(ruta, extra)
+        segunda = pi.copiar_copia_a_carpeta(ruta, extra)
+        self.assertNotEqual(primera, segunda)
+        self.assertTrue(primera.is_file())
+        self.assertTrue(segunda.is_file())
+        self.assertTrue((extra / "mia.zip").is_file())
+        with self.assertRaises(OSError):
+            pi.copiar_copia_a_carpeta(ruta, self.copias)
+
+    def test_elegir_carpeta_extra_guarda_y_rechaza_datos_o_copias(self):
+        app = self.app
+        extra = self._tmp / "nube_extra"
+        app._elegir_carpeta_copia_extra(carpeta=str(extra))
+        self.assertEqual(app._carpeta_copia_extra, str(extra))
+        self.assertEqual(app._texto_copia_extra(), str(extra))
+        self.assertEqual(
+            json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8")).get(
+                "copia_extra"
+            ),
+            str(extra),
+        )
+        for mala in (pi.DATA_DIR, pi.DATA_DIR / "sub", pi.BACKUPS_DIR):
+            with self.subTest(mala=mala):
+                app._elegir_carpeta_copia_extra(carpeta=str(mala))
+                self.assertEqual(app._carpeta_copia_extra, str(extra))
+        self.assertTrue(self.dialogos)
+        self.assertEqual(self.dialogos[-1][0], "showinfo")
+        app._elegir_carpeta_copia_extra(carpeta="")
+        self.assertEqual(app._carpeta_copia_extra, "")
+        self.assertEqual(app._texto_copia_extra(), "No extra folder")
+        self.assertEqual(
+            json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8")).get(
+                "copia_extra"
+            ),
+            "",
+        )
+
+    def test_cargar_ajustes_lee_la_carpeta_extra(self):
+        app = self.app
+        guardado = {}
+        if pi.AJUSTES_FILE.exists():
+            guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        guardado["copia_extra"] = str(self._tmp / "nube_json")
+        pi.AJUSTES_FILE.write_text(json.dumps(guardado), encoding="utf-8")
+        app._cargar_ajustes()
+        self.assertEqual(app._carpeta_copia_extra, str(self._tmp / "nube_json"))
+
+    def test_ventana_de_restaurar_muestra_carpeta_extra(self):
+        app = self.app
+        extra = self._tmp / "nube_ui"
+        app._carpeta_copia_extra = str(extra)
+        visto = {}
+
+        def revisar():
+            for ventana in self._ventanas():
+                if ventana.title() != "Restore a backup":
+                    continue
+                visto["carpeta"] = (
+                    self.buscar(ventana, tk.Label, str(extra)) is not None
+                )
+                visto["elegir"] = (
+                    self.buscar(ventana, ttk.Button, "Choose folder...")
+                    is not None
+                )
+                visto["quitar"] = (
+                    self.buscar(ventana, ttk.Button, "No extra folder")
+                    is not None
+                )
+                cancelar = self.buscar(ventana, ttk.Button, "Cancel")
+                if cancelar is not None:
+                    cancelar.invoke()
+                return
+            self.raiz.after(30, revisar)
+
+        self.raiz.after(30, revisar)
+        app.restaurar_copia()
+        self.assertEqual(
+            visto, {"carpeta": True, "elegir": True, "quitar": True}
+        )
+
     def test_copia_automatica_excluye_modelo_registros_y_clave(self):
         (self.datos / "ia" / "local_ai").mkdir()
         (self.datos / "ia" / "local_ai" / "modelo.gguf").write_bytes(
@@ -4613,6 +4742,434 @@ class PruebaInicio(BaseConFalsos):
         self.assertIn(
             "could not change the Windows startup option",
             app.registro.get("1.0", "end"),
+        )
+
+
+class PruebaInstalador(unittest.TestCase):
+    """Instalar, quitar y ventana del desinstalador, sin tocar accesos ni el
+    registro."""
+
+    def setUp(self):
+        self._tmp = Path(tempfile.mkdtemp(prefix="snaply_inst_"))
+        self.addCleanup(shutil.rmtree, self._tmp, ignore_errors=True)
+
+    def _carpeta_con_datos(self, nombre="app"):
+        destino = self._tmp / nombre
+        (destino / "datos").mkdir(parents=True)
+        for archivo in ("SnaplyAI.exe", "Uninstall SnaplyAI.exe", "README.txt"):
+            (destino / archivo).write_bytes(b"x")
+        (destino / "datos" / "marca.txt").write_text("dato", encoding="utf-8")
+        return destino
+
+    def test_desinstalar_sin_ventana_conserva_datos_si_no_se_piden(self):
+        destino = self._carpeta_con_datos()
+        with mock.patch.object(ins, "quitar_accesos") as accesos, \
+                mock.patch.object(ins, "quitar_registro") as registro:
+            self.assertEqual(ins.desinstalar_silencioso(destino, False), 0)
+        accesos.assert_called_once_with()
+        registro.assert_called_once_with()
+        self.assertFalse((destino / "SnaplyAI.exe").exists())
+        self.assertFalse((destino / "README.txt").exists())
+        self.assertEqual(
+            (destino / "datos" / "marca.txt").read_text(encoding="utf-8"),
+            "dato",
+        )
+
+    def test_desinstalar_sin_ventana_borra_datos_si_se_piden(self):
+        destino = self._carpeta_con_datos()
+        with mock.patch.object(ins, "quitar_accesos"), \
+                mock.patch.object(ins, "quitar_registro"):
+            self.assertEqual(ins.desinstalar_silencioso(destino, True), 0)
+        self.assertFalse(destino.exists())
+
+    def test_borrar_al_cerrar_conserva_datos_hasta_terminar(self):
+        destino = self._carpeta_con_datos("cierre")
+        with mock.patch.object(ins.time, "sleep"):
+            ins.borrar_cuando_cierre(destino, True)
+        self.assertFalse((destino / "SnaplyAI.exe").exists())
+        self.assertTrue((destino / "datos" / "marca.txt").is_file())
+        destino2 = self._carpeta_con_datos("cierre2")
+        with mock.patch.object(ins.time, "sleep"):
+            ins.borrar_cuando_cierre(destino2, False)
+        self.assertFalse(destino2.exists())
+
+    def test_instalar_sin_ventana_usa_la_opcion_de_escritorio(self):
+        destino = self._tmp / "nueva"
+        with mock.patch.object(ins, "instalar") as instalar:
+            self.assertEqual(ins.instalar_silencioso(destino, False), 0)
+        instalar.assert_called_once_with(destino, False)
+        with mock.patch.object(ins, "instalar", side_effect=OSError("sin sitio")), \
+                mock.patch.object(ins, "aviso") as aviso:
+            self.assertEqual(ins.instalar_silencioso(destino), 1)
+        self.assertTrue(aviso.call_args[0][2])
+
+    def test_argumentos_en_linea_de_comandos(self):
+        destino = self._tmp / "destino"
+        with mock.patch.object(ins.sys, "argv", [
+                "SnaplyAI Setup.exe", "--quiet", "--no-desktop",
+                "--dest", str(destino)]), \
+                mock.patch.object(ins, "instalar_silencioso",
+                                  return_value=0) as instalar:
+            with self.assertRaises(SystemExit) as salida:
+                ins.main()
+        self.assertEqual(salida.exception.code, 0)
+        instalar.assert_called_once_with(destino, False)
+        with mock.patch.object(ins.sys, "argv", [
+                "Uninstall SnaplyAI.exe", "--uninstall", "--quiet",
+                "--remove-data"]), \
+                mock.patch.object(ins, "desinstalar_silencioso",
+                                  return_value=0) as desinstalar:
+            with self.assertRaises(SystemExit) as salida:
+                ins.main()
+        self.assertEqual(salida.exception.code, 0)
+        desinstalar.assert_called_once_with(None, True)
+
+    def _ventana_quitar(self, destino, marcar):
+        ventana = object.__new__(ins.Ventana)
+        ventana.quitar = True
+        ventana.destino = destino
+        ventana.var_extra = SimpleNamespace(get=lambda: marcar)
+        ventana.estado = SimpleNamespace(configure=lambda **_k: None)
+        return ventana
+
+    def _desinstalar_desde_la_ventana(self, marcar, nombre):
+        """Como Windows Settings: abre el desinstalador y se pulsa Remove."""
+        destino = self._carpeta_con_datos(nombre)
+        propio = destino / "Uninstall SnaplyAI.exe"
+        temp = self._tmp / f"temp_{nombre}"
+        temp.mkdir()
+        with mock.patch.object(ins.sys, "frozen", True, create=True), \
+                mock.patch.object(ins.sys, "executable", str(propio)), \
+                mock.patch.object(ins, "quitar_accesos") as accesos, \
+                mock.patch.object(ins, "quitar_registro") as registro, \
+                mock.patch.object(ins.tempfile, "gettempdir",
+                                  return_value=str(temp)), \
+                mock.patch.object(ins.subprocess, "Popen") as popen:
+            self._ventana_quitar(destino, marcar)._quitar()
+        accesos.assert_called_once_with()
+        registro.assert_called_once_with()
+        return destino, temp, popen.call_args[0][0]
+
+    def test_windows_settings_quitar_sin_marcar_conserva_datos(self):
+        destino, temp, argumentos = self._desinstalar_desde_la_ventana(
+            False, "ajustes_sin"
+        )
+        copia = temp / "snaply_limpiar.exe"
+        self.assertEqual(argumentos[:3], [str(copia), "--limpiar", str(destino)])
+        self.assertIn("--conservar-datos", argumentos)
+        self.assertTrue(copia.is_file())
+        self.assertTrue((destino / "datos" / "marca.txt").is_file())
+        # La copia temporal termina el trabajo cuando el desinstalador cierra.
+        with mock.patch.object(ins.sys, "argv",
+                               [str(copia)] + argumentos[1:]), \
+                mock.patch.object(ins.time, "sleep"):
+            ins.main()
+        self.assertEqual(
+            (destino / "datos" / "marca.txt").read_text(encoding="utf-8"),
+            "dato",
+        )
+        self.assertEqual([h.name for h in destino.iterdir()], ["datos"])
+        self.assertFalse((destino / "SnaplyAI.exe").exists())
+        self.assertFalse((destino / "Uninstall SnaplyAI.exe").exists())
+
+    def test_windows_settings_quitar_marcando_borra_datos(self):
+        destino, temp, argumentos = self._desinstalar_desde_la_ventana(
+            True, "ajustes_con"
+        )
+        self.assertNotIn("--conservar-datos", argumentos)
+        self.assertFalse((destino / "datos").exists())
+        with mock.patch.object(ins.sys, "argv",
+                               [str(temp / "snaply_limpiar.exe")] + argumentos[1:]), \
+                mock.patch.object(ins.time, "sleep"):
+            ins.main()
+        self.assertFalse(destino.exists())
+
+    def test_windows_settings_usa_la_ventana_del_desinstalador(self):
+        with mock.patch.object(ins.sys, "argv",
+                               ["Uninstall SnaplyAI.exe", "--uninstall"]), \
+                mock.patch.object(ins, "Ventana") as ventana:
+            ins.main()
+        ventana.assert_called_once_with(True)
+
+
+class IconoTrayFalso:
+    """Icono de bandeja falso: anota avisos y si lo detuvieron."""
+
+    def __init__(self):
+        self.avisos = []
+        self.detenido = False
+
+    def notify(self, mensaje, titulo):
+        self.avisos.append((mensaje, titulo))
+
+    def stop(self):
+        self.detenido = True
+
+
+class PruebaVentanaPrincipal(BaseConFalsos):
+    """Atajos, dialogo de cierre, cerrar del todo y opcion de bandeja."""
+
+    def _pulsar_en_dialogo_de_cierre(self, texto):
+        def buscar():
+            for ventana in self._ventanas():
+                if ventana.title() != "Close SnaplyAI":
+                    continue
+                boton = self.buscar(ventana, ttk.Button, texto)
+                if boton is not None:
+                    boton.invoke()
+                return
+            self.raiz.after(30, buscar)
+        self.raiz.after(30, buscar)
+
+    def test_atajos_de_la_ventana_principal(self):
+        app = self.app
+        for secuencia in ("<Control-p>", "<Control-o>", "<Delete>",
+                          "<Control-z>", "<Control-y>", "<Left>", "<Right>",
+                          "<KeyPress-b>", "<KeyPress-B>",
+                          "<KeyRelease-b>", "<KeyRelease-B>", "<FocusOut>"):
+            with self.subTest(secuencia=secuencia):
+                self.assertTrue(str(app.raiz.bind(secuencia)).strip())
+
+    def test_delete_quita_la_foto_salvo_en_cajas_de_texto(self):
+        app = self.app
+        self.usar_fotos(self.crear_foto("atajo_quitada.jpg"))
+        self.assertEqual(len(app.fotos), 1)
+        with mock.patch.object(app, "_campo_de_texto", return_value=True), \
+                mock.patch.object(app, "quitar_foto") as quitar:
+            self.assertIsNone(app._atajo_quitar())
+        quitar.assert_not_called()
+        self.assertEqual(len(app.fotos), 1)
+        with mock.patch.object(app, "_campo_de_texto", return_value=False), \
+                mock.patch.object(app, "quitar_foto") as quitar:
+            self.assertEqual(app._atajo_quitar(), "break")
+        quitar.assert_called_once_with()
+
+    def test_dialogo_de_cierre_devuelve_los_tres_botones(self):
+        app = self.app
+        with mock.patch.object(pi, "pystray", object()):
+            for texto, esperado in (
+                ("Keep running in the background", "tray"),
+                ("Close completely", "cerrar"),
+                ("Cancel", "cancelar"),
+            ):
+                with self.subTest(texto=texto):
+                    self._pulsar_en_dialogo_de_cierre(texto)
+                    self.assertEqual(app._preguntar_cierre(), esperado)
+        self.assertEqual(self._ventanas(), [])
+
+    def test_cerrar_con_cancelar_no_cierra(self):
+        app = self.app
+        with mock.patch.object(app, "_preguntar_cierre",
+                               return_value="cancelar"), \
+                mock.patch.object(app, "_a_tray") as a_tray, \
+                mock.patch.object(app, "_guardar_ajustes") as guardar:
+            app._cerrar()
+        a_tray.assert_not_called()
+        guardar.assert_not_called()
+        self.assertTrue(app.raiz.winfo_exists())
+
+    def test_cerrar_con_bandeja_no_destruye_la_ventana(self):
+        app = self.app
+        with mock.patch.object(app, "_preguntar_cierre",
+                               return_value="tray"), \
+                mock.patch.object(app, "_a_tray") as a_tray, \
+                mock.patch.object(app, "raiz") as raiz:
+            app._cerrar()
+        a_tray.assert_called_once_with()
+        raiz.destroy.assert_not_called()
+
+    def test_cerrar_completamente_guarda_y_destruye(self):
+        app = self.app
+        app._saliendo = False
+        app.ocupado = False
+        with mock.patch.object(app, "_preguntar_cierre",
+                               return_value="cerrar"), \
+                mock.patch.object(app, "_detener_tray") as detener, \
+                mock.patch.object(app, "_guardar_ajustes") as guardar, \
+                mock.patch.object(app, "_guardar_borrador") as borrador, \
+                mock.patch.object(app.raiz, "destroy") as destruir:
+            app._cerrar()
+        detener.assert_called_once_with()
+        guardar.assert_called_once_with()
+        borrador.assert_called_once_with()
+        self.assertIsNone(list(app._auto_ia_cola.queue)[-1])
+        destruir.assert_called_once_with()
+
+    def test_a_tray_esconde_la_ventana_y_avisa(self):
+        app = self.app
+        icono = IconoTrayFalso()
+        app._icono_tray = None
+        self.addCleanup(setattr, app, "_icono_tray", None)
+        with mock.patch.object(
+                app, "_iniciar_tray",
+                side_effect=lambda: setattr(app, "_icono_tray", icono)), \
+                mock.patch.object(app, "_guardar_ajustes") as guardar, \
+                mock.patch.object(app.raiz, "withdraw") as esconder:
+            app._a_tray()
+        guardar.assert_called_once_with()
+        esconder.assert_called_once_with()
+        self.assertEqual(len(icono.avisos), 1)
+        self.assertIs(app._icono_tray, icono)
+        self.assertIn(
+            "SnaplyAI keeps running in the tray",
+            app.registro.get("1.0", "end"),
+        )
+
+    def test_a_tray_sin_icono_deja_la_ventana_abierta(self):
+        app = self.app
+        app._icono_tray = None
+        with mock.patch.object(app, "_iniciar_tray"), \
+                mock.patch.object(app.raiz, "withdraw") as esconder, \
+                mock.patch.object(app, "_guardar_ajustes") as guardar:
+            app._a_tray()
+        esconder.assert_not_called()
+        guardar.assert_not_called()
+        self.assertIn(
+            "The tray icon could not be added",
+            app.registro.get("1.0", "end"),
+        )
+
+    def test_iniciar_tray_arma_el_menu_y_detener_lo_quita(self):
+        app = self.app
+        app._icono_tray = None
+        self.addCleanup(setattr, app, "_icono_tray", None)
+        creados = []
+
+        class IconoFalso(IconoTrayFalso):
+            def __init__(self, nombre, imagen, titulo, menu):
+                super().__init__()
+                self.nombre = nombre
+                self.titulo = titulo
+                self.menu = menu
+                self.corrio = False
+                creados.append(self)
+
+            def run_detached(self):
+                self.corrio = True
+
+        class ElementoFalso:
+            def __init__(self, texto, accion, default=False):
+                self.texto = texto
+                self.accion = accion
+                self.default = default
+
+        falso = SimpleNamespace(
+            Menu=lambda *items: list(items),
+            MenuItem=ElementoFalso,
+            Icon=IconoFalso,
+        )
+        with mock.patch.object(pi, "pystray", falso), \
+                mock.patch.object(app, "_imagen_tray", return_value=object()):
+            app._iniciar_tray()
+        self.assertEqual(len(creados), 1)
+        icono = creados[0]
+        self.assertTrue(icono.corrio)
+        self.assertIs(app._icono_tray, icono)
+        self.assertEqual(icono.nombre, "SnaplyAI")
+        self.assertEqual(icono.titulo, f"SnaplyAI {pi.VERSION}")
+        abrir, salir = icono.menu
+        self.assertEqual(abrir.texto, "Open SnaplyAI")
+        self.assertTrue(abrir.default)
+        app.cola.queue.clear()
+        abrir.accion()
+        salir.accion()
+        self.assertEqual(app.cola.get_nowait(), ("tray", "abrir"))
+        self.assertEqual(app.cola.get_nowait(), ("tray", "salir"))
+        app._detener_tray()
+        self.assertIsNone(app._icono_tray)
+        self.assertTrue(icono.detenido)
+
+
+class PruebaErrores(unittest.TestCase):
+    """Registro de fallos en datos/error.log y aviso al usuario."""
+
+    def setUp(self):
+        self._tmp = Path(tempfile.mkdtemp(prefix="snaply_error_"))
+        self.addCleanup(shutil.rmtree, self._tmp, ignore_errors=True)
+        self.log = self._tmp / "datos" / "error.log"
+        parche = mock.patch.object(pi, "ERROR_LOG_FILE", self.log)
+        parche.start()
+        self.addCleanup(parche.stop)
+
+    @staticmethod
+    def _fallo(mensaje="algo"):
+        try:
+            raise ValueError(mensaje)
+        except ValueError:
+            return sys.exc_info()
+
+    def test_apunta_version_python_y_traza(self):
+        self.assertEqual(pi.registrar_error("prueba", self._fallo("se rompio")), self.log)
+        texto = self.log.read_text(encoding="utf-8")
+        self.assertIn(f"SnaplyAI {pi.VERSION}", texto)
+        self.assertIn("Python ", texto)
+        self.assertIn("(prueba)", texto)
+        self.assertIn("Traceback", texto)
+        self.assertIn("ValueError: se rompio", texto)
+        pi.registrar_error("otra", "sin traza")
+        texto = self.log.read_text(encoding="utf-8")
+        self.assertEqual(texto.count("--- "), 2)
+        self.assertIn("sin traza", texto)
+
+    def test_archivo_grande_pasa_a_old(self):
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        self.log.write_text("x" * (pi.ERROR_LOG_MAX + 1), encoding="utf-8")
+        pi.registrar_error("prueba", self._fallo())
+        viejo = self.log.with_name("error.old.log")
+        self.assertTrue(viejo.is_file())
+        self.assertGreaterEqual(viejo.stat().st_size, pi.ERROR_LOG_MAX)
+        self.assertLess(self.log.stat().st_size, 5000)
+        self.assertIn("ValueError", self.log.read_text(encoding="utf-8"))
+
+    def test_si_no_se_puede_escribir_devuelve_none(self):
+        self.log.parent.write_text("no es carpeta", encoding="utf-8")
+        self.assertIsNone(pi.registrar_error("prueba", "x"))
+
+    def test_manejadores_apuntan_y_avisan_una_vez(self):
+        class RaizFalsa:
+            report_callback_exception = None
+
+        raiz = RaizFalsa()
+        guardado = (sys.excepthook, pi.threading.excepthook)
+        self.addCleanup(lambda: setattr(sys, "excepthook", guardado[0]))
+        self.addCleanup(lambda: setattr(pi.threading, "excepthook", guardado[1]))
+        with mock.patch.object(pi, "_avisar_error") as avisar, \
+                mock.patch.object(pi, "_ERROR_AVISADO", False):
+            pi.instalar_registro_errores(raiz)
+            self.assertIsNotNone(raiz.report_callback_exception)
+            info = self._fallo("fallo de ventana")
+            raiz.report_callback_exception(*info)
+            raiz.report_callback_exception(*info)
+            self.assertEqual(avisar.call_count, 1)
+            self.assertIs(avisar.call_args[0][2], raiz)
+            self.assertIn(str(self.log), avisar.call_args[0][1])
+            contenido = self.log.read_text(encoding="utf-8")
+            self.assertEqual(contenido.count("(ventana)"), 2)
+            datos = SimpleNamespace(
+                thread=SimpleNamespace(name="Trabajo"),
+                exc_type=info[0], exc_value=info[1], exc_traceback=info[2],
+            )
+            pi.threading.excepthook(datos)
+            self.assertIn("(hilo Trabajo)", self.log.read_text(encoding="utf-8"))
+            with mock.patch.object(sys, "__excepthook__") as base:
+                pi.sys.excepthook(*self._fallo("suelto"))
+            base.assert_called_once()
+            self.assertIn("(programa)", self.log.read_text(encoding="utf-8"))
+
+    def test_fallo_al_arrancar_apunta_avisa_y_sale_con_1(self):
+        with mock.patch.object(pi, "tomar_turno", return_value=True), \
+                mock.patch.object(pi, "crear_evento_mostrar"), \
+                mock.patch.object(pi, "TkinterDnD", None), \
+                mock.patch.object(pi.tk, "Tk",
+                                  side_effect=RuntimeError("sin pantalla")), \
+                mock.patch.object(pi, "_avisar_error") as avisar:
+            self.assertEqual(pi.main(), 1)
+        avisar.assert_called_once()
+        self.assertIn("could not start", avisar.call_args[0][1])
+        self.assertIn(str(self.log), avisar.call_args[0][1])
+        self.assertIsNone(avisar.call_args[0][2])
+        self.assertIn(
+            "RuntimeError: sin pantalla", self.log.read_text(encoding="utf-8")
         )
 
 

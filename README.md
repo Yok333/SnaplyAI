@@ -104,8 +104,12 @@ new programs that few people have downloaded yet.
 - Automatic backups of the `datos` folder in the folder `copias`:
   one before each update and one every week. It runs in the background,
   skips the local model, the logs and the password file, checks the .zip,
-  and the last 3 stay. "Restore" lists them with date and size, saves a
+  and the last 3 stay. In "Restore a backup" you can choose a second
+  folder: each automatic backup is copied there too, and that folder keeps
+  the last 3 copies. "Restore" lists them with date and size, saves a
   copy of the current data first, and is safe to undo.
+- Error log: if something fails, the app saves the details (date, version,
+  Python version and trace) in `datos/error.log` and shows a short message.
 - "Start with Windows (minimized to tray)", so the auto post and the
   weekly backup work even when the window is closed.
 - Lightroom Classic plugin, to send the selected photo to SnaplyAI.
@@ -336,9 +340,17 @@ pip install -r requirements.txt
 python publicar_instagram.py
 ```
 
-To make the `.exe`, use PyInstaller. The steps are in [README.txt](README.txt).
+`requirements.txt` fixes the exact version of each library. To make the
+`.exe` too, install `pip install -r requirements-build.txt`, which adds the
+fixed version of PyInstaller. The release programs are built with Python
+3.12; the steps are in [.github/workflows/build.yml](.github/workflows/build.yml).
 
-Run the fixed tests with `python pruebas.py`.
+Run the fixed tests with `python pruebas.py`. They run on Python 3.12 and
+3.14, without internet and without touching real data.
+
+Before publishing an installer, run the release smoke test in a clean
+Windows account or a virtual machine: `humo_release.ps1` (see
+[PRUEBA_RELEASE.md](PRUEBA_RELEASE.md)).
 
 ## License
 

@@ -1,5 +1,8 @@
 # Datos privados de la app: sesión, contraseña, historial. Nunca se suben.
 datos/
+# Copias automáticas hechas al ejecutar la app desde el código: pueden tener
+# la sesión y los textos. Nunca se suben.
+copias/
 *.bin
 sesion.json
 usuario.txt

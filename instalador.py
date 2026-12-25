@@ -160,34 +160,74 @@ def quitar_archivos(destino, borrar_datos, propio=None):
             pass
 
 
-def limpiar_carpeta(destino):
+def _borrar_conservando_datos(destino):
+    """Borra todo lo de la carpeta menos la carpeta datos."""
+    try:
+        hijos = list(destino.iterdir())
+    except OSError:
+        return
+    for hijo in hijos:
+        if hijo.name == "datos":
+            continue
+        try:
+            if hijo.is_dir():
+                shutil.rmtree(hijo)
+            else:
+                hijo.unlink()
+        except OSError:
+            pass
+
+
+def _limpiar_una_vez(destino, conservar_datos):
+    """Borra la carpeta, o todo menos datos. True si ya no queda nada que borrar."""
+    if not destino.exists():
+        return True
+    if not conservar_datos:
+        try:
+            shutil.rmtree(destino)
+        except OSError:
+            return False
+        return True
+    _borrar_conservando_datos(destino)
+    try:
+        quedan = [hijo for hijo in destino.iterdir() if hijo.name != "datos"]
+    except OSError:
+        return False
+    if not quedan:
+        try:
+            destino.rmdir()
+        except OSError:
+            pass
+    return not quedan
+
+
+def limpiar_carpeta(destino, conservar_datos=False):
     """Termina de borrar la carpeta desde una copia en la carpeta temporal."""
     if not getattr(sys, "frozen", False):
-        shutil.rmtree(destino, ignore_errors=True)
+        _limpiar_una_vez(destino, conservar_datos)
         return
     copia = Path(tempfile.gettempdir()) / "snaply_limpiar.exe"
     try:
         shutil.copy2(Path(sys.executable), copia)
-        subprocess.Popen([str(copia), "--limpiar", str(destino)])
+        argumentos = [str(copia), "--limpiar", str(destino)]
+        if conservar_datos:
+            argumentos.append("--conservar-datos")
+        subprocess.Popen(argumentos)
     except OSError:
         pass
 
 
-def borrar_cuando_cierre(destino):
+def borrar_cuando_cierre(destino, conservar_datos=False):
     """Espera a que el desinstalador cierre y borra su carpeta.
 
     Windows no deja borrar un programa que está abierto, así que se prueba
-    una vez por segundo, hasta un minuto.
+    una vez por segundo, hasta un minuto. Con conservar_datos deja la
+    carpeta datos, con lo guardado del usuario.
     """
     for _ in range(60):
         time.sleep(1)
-        if not destino.exists():
+        if _limpiar_una_vez(destino, conservar_datos):
             return
-        try:
-            shutil.rmtree(destino)
-            return
-        except OSError:
-            continue
 
 
 class Ventana:
@@ -231,7 +271,7 @@ class Ventana:
         tk.Label(
             marco,
             text=(
-                "The app and its data are removed. No administrator is needed."
+                "The app is removed. No administrator is needed."
                 if self.quitar
                 else "The app goes in your own folder. No administrator is needed."
             ),
@@ -292,10 +332,11 @@ class Ventana:
         propio = Path(sys.executable) if getattr(sys, "frozen", False) else None
         quitar_accesos()
         quitar_registro()
-        quitar_archivos(self.destino, self.var_extra.get(), propio)
+        borrar_datos = bool(self.var_extra.get())
+        quitar_archivos(self.destino, borrar_datos, propio)
         self.estado.configure(text=f"{APP} is removed.")
         if propio is not None:
-            limpiar_carpeta(self.destino)
+            limpiar_carpeta(self.destino, not borrar_datos)
 
     def _cerrar(self):
         self.raiz.destroy()
@@ -370,22 +411,62 @@ def es_desinstalacion():
     return Path(sys.argv[0]).name.lower().startswith("uninstall")
 
 
+def destino_argumentos():
+    """Carpeta de --dest CARPETA, si es una ruta absoluta."""
+    if "--dest" in sys.argv:
+        indice = sys.argv.index("--dest") + 1
+        if indice < len(sys.argv):
+            candidato = Path(sys.argv[indice])
+            if candidato.is_absolute():
+                return candidato
+    return None
+
+
+def instalar_silencioso(destino=None, acceso_escritorio=True):
+    """Instala sin ventana (--quiet o --install). Devuelve 0 si va bien."""
+    destino = destino or carpeta_app()
+    try:
+        instalar(destino, acceso_escritorio)
+    except OSError as error:
+        aviso("SnaplyAI setup", f"Could not install SnaplyAI: {error}", True)
+        return 1
+    return 0
+
+
+def desinstalar_silencioso(destino=None, borrar_datos=False):
+    """Quita la app sin ventana (--uninstall --quiet). Devuelve 0 si va bien."""
+    destino = destino or carpeta_app()
+    propio = Path(sys.executable) if getattr(sys, "frozen", False) else None
+    quitar_accesos()
+    quitar_registro()
+    try:
+        if destino.exists():
+            quitar_archivos(destino, borrar_datos, propio)
+        limpiar_carpeta(destino, not borrar_datos)
+    except OSError as error:
+        aviso("Remove SnaplyAI", f"Could not remove SnaplyAI: {error}", True)
+        return 1
+    return 0
+
+
 def main():
+    argumentos = [str(arg).lower() for arg in sys.argv[1:]]
     if "--limpiar" in sys.argv:
         indice = sys.argv.index("--limpiar") + 1
         destino = Path(sys.argv[indice]) if indice < len(sys.argv) else None
         if destino is not None:
-            borrar_cuando_cierre(destino)
+            borrar_cuando_cierre(destino, "--conservar-datos" in sys.argv)
         return
     if "--update" in sys.argv:
-        destino = None
-        if "--dest" in sys.argv:
-            indice = sys.argv.index("--dest") + 1
-            if indice < len(sys.argv):
-                candidato = Path(sys.argv[indice])
-                if candidato.is_absolute():
-                    destino = candidato
-        sys.exit(actualizar_silencioso(destino))
+        sys.exit(actualizar_silencioso(destino_argumentos()))
+    if "--quiet" in argumentos and es_desinstalacion():
+        sys.exit(desinstalar_silencioso(
+            destino_argumentos(), "--remove-data" in argumentos
+        ))
+    if "--quiet" in argumentos or "--install" in argumentos:
+        sys.exit(instalar_silencioso(
+            destino_argumentos(), "--no-desktop" not in argumentos
+        ))
     Ventana(es_desinstalacion())
 
 
