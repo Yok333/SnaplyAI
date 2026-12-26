@@ -357,10 +357,10 @@ FONDO_FALLO = "#2a1420"
 AUMID = "LightSeeAI.Desktop"
 
 VERSION = "2.7"
-# El repositorio de GitHub conserva el nombre SnaplyAI hasta que se renombre.
-URL_WEB = "https://github.com/Yok333/SnaplyAI"
+# Enlaces del proyecto en GitHub.
+URL_WEB = "https://github.com/Yok333/LightSeeAI"
 URL_RELEASES = URL_WEB + "/releases"
-URL_ULTIMA_VERSION = "https://api.github.com/repos/Yok333/SnaplyAI/releases/latest"
+URL_ULTIMA_VERSION = "https://api.github.com/repos/Yok333/LightSeeAI/releases/latest"
 ICONO = "icono.ico"
 LOGO = "logo.png"
 ACENTO_CLARO = "#5cd8f0"
