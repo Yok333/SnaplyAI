@@ -5464,7 +5464,9 @@ class PruebaReemplazoInstalador(unittest.TestCase):
     """El instalador reemplaza SnaplyAI y migra el arranque con Windows."""
 
     def setUp(self):
-        self._tmp = Path(tempfile.mkdtemp(prefix="lightsee_reemplazo_"))
+        # resolve() quita nombres cortos de Windows (RUNNER~1) de las rutas
+        # temporales, para que las comparaciones usen la misma ruta canonica.
+        self._tmp = Path(tempfile.mkdtemp(prefix="lightsee_reemplazo_")).resolve()
         self.addCleanup(shutil.rmtree, self._tmp, ignore_errors=True)
         self.programas = self._tmp / "Programs"
         self.vieja = self.programas / "SnaplyAI"
