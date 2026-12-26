@@ -1,9 +1,9 @@
 """Application settings and folders.
 
 Settings live in the user profile, never next to the code:
-  Windows: %APPDATA%\\SnaplyAI\\config.json
-  macOS:   ~/Library/Application Support/SnaplyAI/config.json
-  Linux:   ~/.config/SnaplyAI/config.json
+  Windows: %APPDATA%\\LightSeeAI\\config.json
+  macOS:   ~/Library/Application Support/LightSeeAI/config.json
+  Linux:   ~/.config/LightSeeAI/config.json
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-APP_NAME = "SnaplyAI"
+APP_NAME = "LightSeeAI"
 DEFAULT_API_BASE = "https://api.openai.com/v1"
 DEFAULT_API_MODEL = "gpt-5.4-mini"
 SETTINGS_VERSION = 2
@@ -42,9 +42,9 @@ def user_base() -> Path:
 def app_dir() -> Path:
     """Return (and create) the folder of the app for this user.
 
-    SnaplyAI sets SNAPPLYAI_DIR to its "datos/ia" folder.
+    LightSeeAI sets LIGHTSEEAI_DIR to its "datos/ia" folder.
     """
-    override = os.environ.get("SNAPPLYAI_DIR", "").strip()
+    override = os.environ.get("LIGHTSEEAI_DIR", "").strip()
     path = Path(override) if override else user_base() / APP_NAME
     path.mkdir(parents=True, exist_ok=True)
     return path

@@ -65,7 +65,7 @@ class LocalStatus:
 
 def _local_dir() -> Path:
     """Folder of the model. The model of the old CaptionAI is reused."""
-    override = os.environ.get("SNAPPLYAI_LOCAL_AI_DIR", "").strip()
+    override = os.environ.get("LIGHTSEEAI_LOCAL_AI_DIR", "").strip()
     path = Path(override) if override else app_dir() / "local_ai"
     path.mkdir(parents=True, exist_ok=True)
     if not (path / MODEL_FILE).exists() and not (path / MMPROJ_FILE).exists():
@@ -109,7 +109,7 @@ def _download_file(
     part.unlink(missing_ok=True)
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "SnaplyAI/2.0 (local model download)"},
+        headers={"User-Agent": "LightSeeAI/2.7 (local model download)"},
     )
     try:
         with urllib.request.urlopen(request, timeout=90) as response:

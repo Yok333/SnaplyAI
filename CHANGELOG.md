@@ -1,7 +1,72 @@
 # Changelog
 
-What changed in each version of SnaplyAI. The app shows its version at the top
+What changed in each version of LightSeeAI. The app shows its version at the top
 of the window.
+
+## 2.7 — 2026-12-26
+
+- La aplicación ahora se llama LightSeeAI. Tus ajustes y sesión se conservan automáticamente.
+- Color palette: deep navy, cyan and silver, taken from the new logo. The
+  app, the installer and the screenshot use the new colours.
+- Rename: the app, its window, messages, notifications, tray icon, installer,
+  shortcuts and executable are now LightSeeAI, with the new logo and the motto
+  "SHOOT · SIGN · SHARE". The programs are now `LightSeeAI.exe` and
+  `LightSeeAI-Setup.exe`.
+- Migration from SnaplyAI: on the first start, LightSeeAI copies the old `datos`
+  and `copias` folders, the saved settings, the Instagram session, the photo
+  list, the saved texts and the old backups to the new folder. It checks every
+  copied file before removing the old ones. If the copy fails, the app keeps
+  using the old data and shows a clear message. Old SnaplyAI backups can be
+  restored from "Restore".
+- Installer: LightSeeAI Setup detects an installed SnaplyAI and replaces it
+  without leaving two apps, two sets of shortcuts or the old startup entry. The
+  "Start with Windows" option keeps working under the new name. The internal
+  updater keeps its SHA256 check.
+- Code: the photo editing engine (adjustments, effects, presets, histogram
+  and edit defaults) now lives in `motor_edicion.py`. `publicar_instagram.py`
+  imports it and keeps the same functions for the interface and the tests.
+- Release smoke test in GitHub Actions: the workflow runs
+  `humo_release.ps1` with the installer it just built, before it publishes
+  the release. If the install, the update or the removal fails, the release
+  is not published.
+- Sharp window on scaled screens: LightSeeAI asks Windows for the real display
+  scale (125 %, 150 %), so the text and the controls stay sharp. The main
+  window, the preview box, the right column and "Big preview" grow with the
+  scale and still fit the screen. The installer and uninstaller windows do
+  the same.
+- Histogram: "Adjust & effects" (main window and "Big preview") shows a
+  histogram of the edited photo, without the border or the signature. Under
+  it, a line warns when lights or shadows are clipped (for example,
+  "Lights clipped: 2.0%"), so you can bring them back with the bars.
+- Dust & scratches: the effect now draws more soft dust specks (some in
+  small groups), short curved fibres and fine scratched lines with a
+  slight curve and changing strength, like a scanned film, instead of
+  round dots and straight lines. The amount grows with the bar and looks
+  the same in the preview and in the post.
+- Vintage Slide: the preset no longer uses dust. It now has warm slide
+  colour, lifted blacks, a light glow, fine grain and a soft vignette.
+- Auto post: write several times a day (for example "9, 14:30, 20"), choose
+  its own destination ("Feed post" or "Story"), and see the queue of the
+  next four sends under the options. Select a send and press "Skip selected
+  send" to skip it. If several times passed while the computer was off, it
+  posts only the last one.
+- First-time setup guide: the first time the app opens, a guide with four
+  steps (account, photo folder, border and signature, auto post and
+  notices) shows what is ready and what is missing. "Check everything"
+  shows the list (account, folder, signature, auto post time and
+  notifications) with OK, TO DO or OPTIONAL. Open the guide again with
+  "Setup guide" at the top of the window.
+- Effect colours: the colour buttons for Light leak, Split tone, Duotone
+  and Color pop now sit under their own bar, not in a separate block
+  after Point Colour.
+- Colour noise and Noise reduction: both bars now change the photo
+  clearly. The smoothing grows with the bar and with the photo size, so
+  the preview and the published photo show the same result.
+- Whites: the bar now changes the light zones clearly, in both
+  directions, and leaves the dark zones almost equal.
+- Reviewed the adjustment and effect bars: Sharpness, Texture, Focus
+  mask, Clarity to the left, Blacks, Split tone, Tilt-shift and Chromatic
+  now change the photo more clearly, and the change grows with the bar.
 
 ## 2.6 — 2026-12-26
 
@@ -9,7 +74,7 @@ of the window.
   requirements-build.txt, are fixed to exact versions. The fixed tests run
   on Python 3.12 and 3.14. The `copias` folder, with automatic backups made
   from the source code, is not sent to git.
-- Error log: if something fails, SnaplyAI saves the date, the version, the
+- Error log: if something fails, LightSeeAI saves the date, the version, the
   Python version and the trace in `datos/error.log` (the old file goes to
   `error.old.log` when it passes 200 KB) and shows a short message. A
   failure at startup shows a message and closes; a failure in the window
@@ -19,14 +84,14 @@ of the window.
   the last 3 copies. If the copy to that folder fails, the local backup is
   still saved and "Activity" shows a warning. The folder must be outside
   `datos` and `copias`.
-- Installer: `SnaplyAI Setup.exe --quiet` installs without a window
+- Installer: `LightSeeAI Setup.exe --quiet` installs without a window
   (`--no-desktop` and `--dest <folder>` are optional), and
-  `Uninstall SnaplyAI.exe --uninstall --quiet` removes SnaplyAI without a
+  `Uninstall LightSeeAI.exe --uninstall --quiet` removes LightSeeAI without a
   window. With `--remove-data` it deletes the saved data too; without it,
   `datos` stays, as the checkbox in the uninstaller says. The uninstaller
   no longer deletes `datos` when the checkbox is not ticked.
 - Fixed tests: new tests for the error log, the extra backup folder, the
-  "Close SnaplyAI" window and its three buttons, closing completely or to
+  "Close LightSeeAI" window and its three buttons, closing completely or to
   the tray, the tray menu, the main window shortcuts, and the installer
   without a window (it keeps `datos` when you do not ask to delete them).
 - Release smoke test: new `humo_release.ps1` script and
@@ -102,7 +167,7 @@ of the window.
 
 ## 2.4 — 2026-12-21
 
-- Automatic backups: SnaplyAI saves a copy of the "datos" folder in the
+- Automatic backups: LightSeeAI saves a copy of the "datos" folder in the
   folder "copias", next to "datos". It makes one before each update and
   one every week, and keeps the last 3. The files are .zip files in the
   same format as "Backup", so "Restore" opens them. Automatic backups do
@@ -115,7 +180,7 @@ of the window.
   backup of the current "datos" folder, so a restore can be undone. The
   manual "Backup" warns that the file contains the session and the
   password.
-- New box "Start with Windows (minimized to tray)": SnaplyAI opens with
+- New box "Start with Windows (minimized to tray)": LightSeeAI opens with
   Windows in the tray, so the auto post and the weekly backup work even
   when the window is closed.
 - Update from the app now checks the SHA256 of the downloaded installer
@@ -270,14 +335,14 @@ of the window.
   folder, with the text, the border, the signature and the hashtags of the
   panel. It posts at most one photo per day and never twice on the same
   day.
-- Open window comes back: opening SnaplyAI again brings the open window to
+- Open window comes back: opening LightSeeAI again brings the open window to
   the front, also when it is minimized or in the tray. No more "already
   open" message.
 - The tray does not hide the window if its icon cannot be added.
 - The window size and position are saved only when they are real; a hidden
   or minimized window no longer saves 1x1.
 - Failure notice: when a post of a batch or the auto post does not go out (no
-  internet, session expired), SnaplyAI shows a Windows notification and a red
+  internet, session expired), LightSeeAI shows a Windows notification and a red
   bar in the window, with the reason, "Retry failed" and "Dismiss". The
   failed auto post stays marked when you open the app again.
 - Update from the app: when GitHub has a newer version, an "Update to X"
@@ -330,7 +395,7 @@ of the window.
 - English is the language of the app. Spanish and Swedish are extras. The
   local model writes in English and Spanish, so Swedish uses the API or
   Demo.
-- The options of the AI are inside SnaplyAI, in the post text block: the
+- The options of the AI are inside LightSeeAI, in the post text block: the
   engine, the language, the tone, the captions and the hashtags. The old
   button "AI text ideas" and the ChatGPT, Claude, Gemini, Grok and Copilot
   list are out of the app.
@@ -338,7 +403,7 @@ of the window.
   mirror with "Flip", and "Reset". The post and the preview follow them, and
   the draft keeps them.
 - "Copy photo" is out of the app, with its Ctrl+C shortcut.
-- CaptionAI is now inside SnaplyAI. One program does the photos and the text.
+- CaptionAI is now inside LightSeeAI. One program does the photos and the text.
 
 - New option inside the post text block: "AI text for each photo", with
   "Write all with AI". It writes one text for each photo in the list, one
@@ -352,9 +417,9 @@ of the window.
 - The language (English, Spanish, Swedish), the tone, the number of captions
   and the number of hashtags are yours to choose. The window remembers them.
 - The captions and the key stay in "datos/ia", so the "Backup" takes them. The
-  local model stays in your Windows profile and SnaplyAI reuses the one that
+  local model stays in your Windows profile and LightSeeAI reuses the one that
   CaptionAI downloaded before.
-- The app is called SnaplyAI, with the new logo of a camera and a paper
+- The app is called LightSeeAI, with the new logo of a camera and a paper
   plane, and the icon in the taskbar follows the same art.
 - The small windows show the icon of the app in the title bar.
 - When Instagram does not answer, the app says "No connection to Instagram"
@@ -395,6 +460,6 @@ First public version.
   day.
 - The list, the text and the settings are saved. The posted photos are marked
   so you do not post them twice.
-- Lightroom Classic plugin, to send the selected photo to SnaplyAI.
+- Lightroom Classic plugin, to send the selected photo to LightSeeAI.
 - Installer for Windows, with a shortcut and an uninstaller.
 - The window is in English. The source code is free, under the MIT license.

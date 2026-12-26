@@ -54,6 +54,28 @@ except Exception:  # noqa: BLE001 - sin la libreria, el HEIC se rechaza como ant
 
 import requests
 
+from motor_edicion import (
+    _auto_luz, _banda_prisma, _canales, _capas_polvo, _color_hex,
+    _curva_tono, _encuadrar, _filtro_guiado, _hex_color, _lineal_a_srgb,
+    _lut_punto_color, _lut_vibrance, _mascara_fuga, _mascara_piel,
+    _mascara_vineta, _medias_caja, _mover_banda_hsv, _numero_ajuste,
+    _oklch_a_rgb, _oklch_a_srgb, _OKLCH_LUT, _OKLCH_MIN_CROMA, _rgb_a_oklch,
+    _rgb_hex, _srgb_a_lineal, _srgb_a_oklch, _tabla_corte, _tabla_curva,
+    _tono_local, abrir_para_vista, AJUSTES_DEFECTO, aplicar_ajustes,
+    aplicar_efectos, aplicar_gradacion, aplicar_mezclador,
+    aplicar_punto_color, BN_DEFECTO, COLORES_BORDE, COLORES_EFECTO,
+    COLORES_MEZCLA, componer_preset, datos_histograma, DUO_CLARO_DEFECTO,
+    DUO_NEGRO_DEFECTO, EFECTOS_DEFECTO, FILTROS, FONDOS_FOTO,
+    FUENTES_DISPONIBLES, FUENTES_FIRMA, FUGA_COLOR_DEFECTO,
+    GRADACION_COLORES, GRUPOS_PRESET, HISTOGRAMA_AVISO, HISTOGRAMA_LUCES,
+    HISTOGRAMA_SOMBRAS, HISTORIAL_MAX, MEZCLA_CAMPOS, normalizar_edicion,
+    parametros_sin_color, parametros_sin_edicion, POP_COLOR_DEFECTO,
+    POSICION_TEXTO, POSICIONES, POSICIONES_VIEJAS, preset_valido, PRESETS,
+    PRESETS_GRUPOS, RELACIONES, TAMANOS_FIRMA, texto_histograma,
+    TITULOS_COLOR_EFECTO, TITULOS_GRADACION, TONO_GUIADO_LADO,
+    TONO_LUCES_DEFECTO, TONO_SOMBRAS_DEFECTO, VISTA_ORIGEN, ZONAS_GRADACION,
+)
+
 try:  # Icono en la bandeja del sistema, junto al reloj
     import pystray
 except Exception:  # noqa: BLE001 - sin la libreria, la app funciona igual
@@ -100,9 +122,19 @@ COPIA_EXCLUIR = (
     "clave.bin",
 )
 RUN_CLAVE = r"Software\Microsoft\Windows\CurrentVersion\Run"
-RUN_NOMBRE = "SnaplyAI"
+APP_NOMBRE = "LightSeeAI"
+LEMA = "SHOOT · SIGN · SHARE"
+APP_ANTERIOR = "SnaplyAI"
+RUN_NOMBRE = APP_NOMBRE
+RUN_NOMBRE_ANTERIOR = APP_ANTERIOR
+CLAVE_ANTERIOR = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SnaplyAI"
+MARCADOR_ORIGEN = "origen_anterior.txt"
+ARCHIVOS_APP_ANTERIOR = {
+    "SnaplyAI.exe", "Uninstall SnaplyAI.exe", "SnaplyAI Setup.exe",
+    "SnaplyAI-Setup.exe", "icono.ico", "logo.png", "README.txt",
+}
 # Ajustes e historial de los textos con IA, en la carpeta de datos de la app.
-os.environ.setdefault("SNAPPLYAI_DIR", str(DATA_DIR / "ia"))
+os.environ.setdefault("LIGHTSEEAI_DIR", str(DATA_DIR / "ia"))
 SESSION_FILE = DATA_DIR / "sesion.json"
 USER_FILE = DATA_DIR / "usuario.txt"
 PASSWORD_FILE = DATA_DIR / "clave.bin"
@@ -117,8 +149,34 @@ ACTIVIDAD_FILE = DATA_DIR / "actividad.txt"
 ERROR_LOG_FILE = DATA_DIR / "error.log"
 ERROR_LOG_MAX = 200_000      # bytes antes de pasar el registro a error.old.log
 ENTRADA_FILE = DATA_DIR / "entrada.txt"
+
+
+def _fijar_rutas_datos(datos, copias):
+    """Apunta la app a la carpeta de datos y copias indicadas."""
+    global DATA_DIR, BACKUPS_DIR, SESSION_FILE, USER_FILE, PASSWORD_FILE
+    global AJUSTES_FILE, POSTED_FILE, POSTS_FILE, HUELLAS_FILE, BORRADOR_FILE
+    global ESTILOS_FILE, TEXTOS_FILE, ACTIVIDAD_FILE, ERROR_LOG_FILE, ENTRADA_FILE
+    DATA_DIR = Path(datos)
+    BACKUPS_DIR = Path(copias)
+    SESSION_FILE = DATA_DIR / "sesion.json"
+    USER_FILE = DATA_DIR / "usuario.txt"
+    PASSWORD_FILE = DATA_DIR / "clave.bin"
+    AJUSTES_FILE = DATA_DIR / "ajustes.json"
+    POSTED_FILE = DATA_DIR / "publicadas.txt"
+    POSTS_FILE = DATA_DIR / "posts.txt"
+    HUELLAS_FILE = DATA_DIR / "huellas.txt"
+    BORRADOR_FILE = DATA_DIR / "borrador.json"
+    ESTILOS_FILE = DATA_DIR / "estilos.json"
+    TEXTOS_FILE = DATA_DIR / "textos.json"
+    ACTIVIDAD_FILE = DATA_DIR / "actividad.txt"
+    ERROR_LOG_FILE = DATA_DIR / "error.log"
+    ENTRADA_FILE = DATA_DIR / "entrada.txt"
+    os.environ["LIGHTSEEAI_DIR"] = str(DATA_DIR / "ia")
 MAX_POSTS_DIA = 20       # posts al día antes de esperar a mañana
 DIAS_AUTO = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+DESTINOS_AUTO = ("Feed post", "Story")
+DESTINO_AUTO_CLAVE = {"Feed post": "feed", "Story": "historia"}
+COLA_AUTO_VISIBLE = 4    # envíos del auto post que se ven en la cola
 UNIDADES_PAUSA = ("minute(s)", "day(s)")
 
 class _Blob(ctypes.Structure):
@@ -153,7 +211,7 @@ def cifrar_clave(texto):
     salida = _Blob()
     try:
         correcto = crypt32.CryptProtectData(
-            ctypes.byref(entrada), "SnaplyAI", None, None, None, 0x1,
+            ctypes.byref(entrada), "LightSeeAI", None, None, None, 0x1,
             ctypes.byref(salida),
         )
     except (AttributeError, OSError):
@@ -204,7 +262,7 @@ MAX_TEXTO = 2200
 MAX_HASHTAGS = 30        # los que acepta Instagram en un pie de foto
 MAX_CARRUSEL = 10        # fotos como máximo en un carrusel
 
-# Motor de textos de CaptionAI, ya dentro de SnaplyAI.
+# Motor de textos de CaptionAI, ya dentro de LightSeeAI.
 MOTORES_CAPTION = {"Auto": "auto", "Local AI": "local", "Demo": "demo", "API": "api"}
 IDIOMAS_CAPTION = {"English": "en", "Spanish": "es", "Swedish": "sv"}
 TONOS_CAPTION = {
@@ -217,7 +275,7 @@ TONOS_CAPTION = {
 
 
 def motor_caption():
-    """Abre el motor de textos de SnaplyAI. Devuelve None si no esta."""
+    """Abre el motor de textos de LightSeeAI. Devuelve None si no esta."""
     try:
         from captionai import service as servicio
         from captionai.ai.api_check import check_api
@@ -284,28 +342,31 @@ ESPERAS_RED = (20, 60, 120)      # segundos de espera si falla la red
 ESPERAS_BLOQUEO = (300, 900)     # 5 y 15 minutos si Instagram pide esperar
 AUTO_ESPERA_FALLO = 5            # minutos antes de reintentar el auto post
 
-# Colores del tema: oscuro con luces de neón
-FONDO = "#07070f"
-TARJETA = "#0e1020"
-TARJETA_ALT = "#12162c"
-BORDE = "#262d55"
-TEXTO = "#eaeefe"
-TEXTO_SUAVE = "#8b93c4"
-ACENTO = "#ff2e88"
+# Colores del tema: azul marino, cian y plata, como el logo
+FONDO = "#05070f"
+TARJETA = "#0a1424"
+TARJETA_ALT = "#0f1e33"
+BORDE = "#1d3d59"
+TEXTO = "#eef7fb"
+TEXTO_SUAVE = "#8aa8c4"
+ACENTO = "#1db9dd"
+ACENTO_TEXTO = "#04111c"
 PREFIJO_FALLO = "(failed) "
 COLOR_FALLO = "#ff8a80"
 FONDO_FALLO = "#2a1420"
-AUMID = "SnaplyAI.Desktop"
+AUMID = "LightSeeAI.Desktop"
 
-VERSION = "2.6"
+VERSION = "2.7"
+# El repositorio de GitHub conserva el nombre SnaplyAI hasta que se renombre.
 URL_WEB = "https://github.com/Yok333/SnaplyAI"
 URL_RELEASES = URL_WEB + "/releases"
 URL_ULTIMA_VERSION = "https://api.github.com/repos/Yok333/SnaplyAI/releases/latest"
 ICONO = "icono.ico"
 LOGO = "logo.png"
-ACENTO_CLARO = "#ff67a8"
+ACENTO_CLARO = "#5cd8f0"
 CIAN = "#22d3ee"
-MORADO = "#8b5cf6"
+AZUL = "#1674b8"
+PLATA = "#c7dcee"
 EXITO = "#3ddc97"
 ERROR = "#ff5d6c"
 AVISO = "#ffc857"
@@ -316,10 +377,53 @@ VISTA_ALTO = 378       # alto cuando no hay foto
 VISTA_ALTO_MAX = 430   # alto máximo con foto
 VISTA_ALTO_MIN = 160   # alto mínimo con foto, en ventanas bajas
 VISTA_CONTROLES_MIN = 190  # alto que se reserva para los controles
-VISTA_ORIGEN = 1080    # lado mayor de la foto que se procesa en la vista previa
 VISTA_PROCESO = 432    # lado mayor que se procesa para la caja de la vista previa
-# Lado de la guia para el tono local con filtro guiado (sin halos).
-TONO_GUIADO_LADO = 192
+
+
+def activar_dpi():
+    """Pide a Windows la escala real, para que la ventana no salga borrosa."""
+    if sys.platform != "win32":
+        return False
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        return True
+    except (AttributeError, OSError):
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+        return True
+    except (AttributeError, OSError):
+        return False
+
+
+def escala_desde_dpi(dpi):
+    """Cuanto agrandar la interfaz: 96 ppp es 1.0 y 144 ppp es 1.5."""
+    try:
+        dpi = float(dpi)
+    except (TypeError, ValueError):
+        return 1.0
+    if dpi <= 0:
+        return 1.0
+    return max(1.0, dpi / 96.0)
+
+
+def escala_dpi(raiz):
+    """Escala de la pantalla segun Tk: 1.0 en 100 % y 1.5 en 150 %."""
+    try:
+        return escala_desde_dpi(raiz.winfo_fpixels("1i"))
+    except (AttributeError, tk.TclError):
+        return 1.0
+
+
+def tamano_con_escala(ancho, alto, escala, pantalla_ancho, pantalla_alto):
+    """Tamano de ventana en pixeles reales, sin pasarse de la pantalla."""
+    ancho = round(ancho * escala)
+    alto = round(alto * escala)
+    if pantalla_ancho and pantalla_ancho > 0:
+        ancho = min(ancho, pantalla_ancho)
+    if pantalla_alto and pantalla_alto > 0:
+        alto = min(alto, max(480, pantalla_alto - round(80 * escala)))
+    return ancho, alto
 
 
 def mezclar(color1, color2, t):
@@ -339,1450 +443,11 @@ def mezclar(color1, color2, t):
 
 
 def color_degradado(t):
-    """Color de la línea de neón: magenta, morado y cian."""
+    """Color de la línea de luz: azul, cian y plata, como el logo."""
     t = min(max(t, 0.0), 1.0)
     if t < 0.5:
-        return mezclar(ACENTO, MORADO, t * 2)
-    return mezclar(MORADO, CIAN, (t - 0.5) * 2)
-
-FUENTES_FIRMA = ("arialbd.ttf", "segoeuib.ttf", "arial.ttf")
-
-FUENTES_DISPONIBLES = {
-    "Segoe UI": ("segoeui.ttf", "segoeuib.ttf"),
-    "Arial": ("arial.ttf", "arialbd.ttf"),
-    "Georgia": ("georgia.ttf", "georgiab.ttf"),
-    "Times New Roman": ("times.ttf", "timesbd.ttf"),
-    "Impact": ("impact.ttf",),
-    "Consolas": ("consola.ttf", "consolab.ttf"),
-    "Cursive": ("segoesc.ttf", "georgiai.ttf", "ariali.ttf"),
-}
-
-TAMANOS_FIRMA = {"Small": 0.7, "Normal": 1.0, "Large": 1.5}
-
-POSICIONES = {
-    "Bottom right": "abajo_derecha",
-    "Bottom left": "abajo_izquierda",
-    "Top right": "arriba_derecha",
-    "Top left": "arriba_izquierda",
-}
-
-POSICION_TEXTO = {
-    "abajo_derecha": "bottom right",
-    "abajo_izquierda": "bottom left",
-    "arriba_derecha": "top right",
-    "arriba_izquierda": "top left",
-}
-
-# Nombres que quedaron guardados en español, en versiones anteriores.
-POSICIONES_VIEJAS = {
-    "Abajo derecha": "Bottom right",
-    "Abajo izquierda": "Bottom left",
-    "Arriba derecha": "Top right",
-    "Arriba izquierda": "Top left",
-}
-
-
-FILTROS = (
-    "None", "B&W", "Sepia", "Warm", "Cool", "Vivid", "Fade", "Drama", "Noir",
-)
-
-# Ajustes de luz y color de la vista previa. Todo en 0 deja la foto igual.
-AJUSTES_DEFECTO = {
-    "exposicion": 0, "brillo": 0, "contraste": 0, "luces": 0,
-    "blancos": 0, "sombras": 0, "negros": 0, "saturacion": 0,
-    "vibrance": 0, "temperatura": 0, "tinte": 0, "matiz": 0,
-    "nitidez": 0, "textura": 0, "mascara_enfoque": 0, "claridad": 0,
-    "dehaze": 0, "ruido_color": 0, "ruido": 0,
-}
-# Efectos creativos de la vista previa. Todo en 0 deja la foto igual.
-EFECTOS_DEFECTO = {
-    "vineta": 0, "grano": 0, "resplandor": 0, "fuga_luz": 0,
-    "split_toning": 0, "tilt_shift": 0, "aberracion": 0, "orton": 0,
-    "duotono": 0, "polvo": 0, "color_pop": 0,
-    "prisma": 0, "vhs": 0,
-}
-# Colores que se eligen para Split tone, Duotone, Color pop y Light leak.
-TONO_SOMBRAS_DEFECTO = "#78a8ff"
-TONO_LUCES_DEFECTO = "#874e16"
-DUO_NEGRO_DEFECTO = "#182a54"
-DUO_CLARO_DEFECTO = "#f6e8c8"
-POP_COLOR_DEFECTO = "#d94f3a"
-FUGA_COLOR_DEFECTO = "#ffac5c"
-COLORES_EFECTO = {
-    "tono_sombras": TONO_SOMBRAS_DEFECTO,
-    "tono_luces": TONO_LUCES_DEFECTO,
-    "duo_negro": DUO_NEGRO_DEFECTO,
-    "duo_claro": DUO_CLARO_DEFECTO,
-    "pop_color": POP_COLOR_DEFECTO,
-    "fuga_color": FUGA_COLOR_DEFECTO,
-}
-TITULOS_COLOR_EFECTO = {
-    "tono_sombras": "Split tone: shadows",
-    "tono_luces": "Split tone: lights",
-    "duo_negro": "Duotone: dark colour",
-    "duo_claro": "Duotone: light colour",
-    "pop_color": "Color pop: keep colour",
-    "fuga_color": "Light leak: colour",
-}
-# Mezclador de color: 8 bandas de tono, cada una con tono, saturacion y luz.
-COLORES_MEZCLA = (
-    ("rojo", "Red", 0), ("naranja", "Orange", 21),
-    ("amarillo", "Yellow", 43), ("verde", "Green", 85),
-    ("aguamarina", "Aqua", 128), ("azul", "Blue", 170),
-    ("morado", "Purple", 191), ("magenta", "Magenta", 224),
-)
-MEZCLA_CAMPOS = (
-    ("tono", "Hue"), ("saturacion", "Saturation"),
-    ("luminancia", "Luminance"),
-)
-# Graduacion de color: un color y una fuerza para sombras, medios y luces.
-GRADACION_COLORES = {
-    "sombras": "#3a7ca5", "medios": "#8a7a6a", "luces": "#e6b566",
-}
-TITULOS_GRADACION = {
-    "sombras": "Colour grading: shadows",
-    "medios": "Colour grading: midtones",
-    "luces": "Colour grading: highlights",
-}
-ZONAS_GRADACION = (
-    ("sombras", "Shadows", "fuerza_sombras"),
-    ("medios", "Midtones", "fuerza_medios"),
-    ("luces", "Highlights", "fuerza_luces"),
-)
-# Mezclador de blanco y negro: cuanto pesan el canal rojo y el azul.
-BN_DEFECTO = {"rojo": 0, "azul": 0}
-# Presets: looks listos que se suman a los deslizadores, con su intensidad.
-# Cada preset tiene su grupo, ajustes de luz y color, efectos, filtro y
-# mezcla de blanco y negro. Son valores propios inspirados en looks clasicos.
-PRESETS_GRUPOS = ("Colour", "Film", "B&W", "Landscape", "Portrait", "Style")
-PRESETS = {
-    "Warm Glow": {
-        "grupo": "Colour",
-        "ajustes": {"exposicion": 6, "contraste": 8, "luces": -12,
-                    "sombras": 14, "blancos": 4, "vibrance": 10,
-                    "temperatura": 14, "claridad": -4},
-        "efectos": {"grano": 6, "vineta": 8},
-    },
-    "Cool Morning": {
-        "grupo": "Colour",
-        "ajustes": {"exposicion": 4, "contraste": 4, "luces": 6,
-                    "sombras": 10, "blancos": 4, "vibrance": 8,
-                    "temperatura": -16, "tinte": 2},
-        "efectos": {"grano": 5},
-    },
-    "Teal & Orange": {
-        "grupo": "Colour",
-        "ajustes": {"contraste": 14, "luces": -12, "blancos": 6,
-                    "sombras": 12, "saturacion": 4, "vibrance": 18,
-                    "temperatura": 6, "claridad": 4},
-        "efectos": {"vineta": 10},
-    },
-    "Vivid Pop": {
-        "grupo": "Colour",
-        "ajustes": {"contraste": 14, "vibrance": 24, "saturacion": 10,
-                    "claridad": 10, "textura": 8, "nitidez": 8},
-        "efectos": {"vineta": 6},
-    },
-    "Soft Pastel": {
-        "grupo": "Colour",
-        "ajustes": {"exposicion": 8, "contraste": -10, "saturacion": -10,
-                    "vibrance": -2, "negros": 14, "luces": -6,
-                    "temperatura": 4},
-        "efectos": {"resplandor": 10, "vineta": 6},
-    },
-    "Faded Matte": {
-        "grupo": "Film",
-        "ajustes": {"contraste": -12, "negros": 28, "luces": -8,
-                    "saturacion": -10, "textura": -10, "claridad": -8},
-        "efectos": {"grano": 10, "vineta": 8},
-    },
-    "Warm Film": {
-        "grupo": "Film",
-        "ajustes": {"temperatura": 14, "tinte": 3, "contraste": 6,
-                    "sombras": 10, "saturacion": -4, "textura": -6},
-        "efectos": {"grano": 14, "vineta": 10},
-    },
-    "Muted Film": {
-        "grupo": "Film",
-        "ajustes": {"saturacion": -18, "vibrance": -8, "contraste": -6,
-                    "negros": 16, "luces": -6},
-        "efectos": {"grano": 12, "vineta": 10},
-    },
-    "Vintage Slide": {
-        "grupo": "Film",
-        "ajustes": {"contraste": 10, "saturacion": 8, "sombras": -8,
-                    "temperatura": 8, "claridad": 6},
-        "efectos": {"grano": 8, "vineta": 12, "polvo": 8},
-    },
-    "High Contrast B&W": {
-        "grupo": "B&W", "filtro": "B&W",
-        "ajustes": {"contraste": 24, "luces": -10, "sombras": -8,
-                    "negros": -12, "claridad": 14, "textura": 12,
-                    "mascara_enfoque": 30},
-        "bn": {"rojo": 24, "azul": -12},
-        "efectos": {"grano": 10, "vineta": 10},
-    },
-    "Soft B&W": {
-        "grupo": "B&W", "filtro": "B&W",
-        "ajustes": {"contraste": -8, "negros": 18, "sombras": 8,
-                    "claridad": -8, "textura": -8},
-        "bn": {"rojo": 10, "azul": 5},
-        "efectos": {"grano": 8, "vineta": 12},
-    },
-    "Selenium Tone": {
-        "grupo": "B&W", "filtro": "B&W",
-        "ajustes": {"contraste": 12, "negros": 8, "luces": -6,
-                    "textura": 6},
-        "bn": {"rojo": 8, "azul": 6},
-        "efectos": {"grano": 8},
-    },
-    "Noir Drama": {
-        "grupo": "B&W", "filtro": "Noir",
-        "ajustes": {"contraste": 10, "claridad": 10, "luces": -8,
-                    "sombras": -8},
-        "efectos": {"grano": 8, "vineta": 22},
-    },
-    "Crisp Landscape": {
-        "grupo": "Landscape",
-        "ajustes": {"contraste": 12, "claridad": 18, "textura": 14,
-                    "dehaze": 14, "vibrance": 16, "saturacion": 4,
-                    "luces": -8, "sombras": 8, "nitidez": 10,
-                    "mascara_enfoque": 20},
-        "efectos": {},
-    },
-    "Golden Hour": {
-        "grupo": "Landscape",
-        "ajustes": {"temperatura": 24, "tinte": 4, "luces": 6,
-                    "sombras": 10, "vibrance": 12, "contraste": 6},
-        "efectos": {"resplandor": 12, "vineta": 8},
-    },
-    "Blue Hour Boost": {
-        "grupo": "Landscape",
-        "ajustes": {"temperatura": -22, "tinte": 2, "sombras": 12,
-                    "luces": -6, "vibrance": 14, "saturacion": 6,
-                    "contraste": 6},
-        "efectos": {"vineta": 10},
-    },
-    "Fresh Green": {
-        "grupo": "Landscape",
-        "ajustes": {"temperatura": -4, "vibrance": 16, "saturacion": 6,
-                    "sombras": 8, "contraste": 8, "textura": 10},
-        "efectos": {"grano": 4},
-    },
-    "Soft Skin": {
-        "grupo": "Portrait",
-        "ajustes": {"claridad": -8, "textura": -16, "sombras": 10,
-                    "luces": -6, "vibrance": 8},
-        "efectos": {"resplandor": 10, "vineta": 6},
-    },
-    "Bright & Airy": {
-        "grupo": "Portrait",
-        "ajustes": {"exposicion": 12, "contraste": -6, "sombras": 16,
-                    "luces": -6, "blancos": 8, "vibrance": 8,
-                    "temperatura": 4},
-        "efectos": {"resplandor": 8},
-    },
-    "Warm Portrait": {
-        "grupo": "Portrait",
-        "ajustes": {"temperatura": 12, "tinte": 2, "sombras": 8,
-                    "vibrance": 10, "claridad": -4},
-        "efectos": {"vineta": 8},
-    },
-    "Moody": {
-        "grupo": "Style",
-        "ajustes": {"exposicion": -6, "contraste": 16, "luces": -16,
-                    "sombras": -12, "negros": -10, "saturacion": -8,
-                    "temperatura": -6, "claridad": 8},
-        "efectos": {"vineta": 22, "grano": 8},
-    },
-    "Cinematic": {
-        "grupo": "Style",
-        "ajustes": {"contraste": 14, "luces": -12, "sombras": 10,
-                    "negros": 8, "saturacion": -6, "vibrance": 8,
-                    "claridad": 6, "dehaze": 6},
-        "efectos": {"vineta": 18, "grano": 6},
-    },
-    "Dreamy": {
-        "grupo": "Style",
-        "ajustes": {"claridad": -14, "textura": -10, "sombras": 14,
-                    "luces": 4, "vibrance": 6, "saturacion": -4},
-        "efectos": {"resplandor": 22, "orton": 18, "vineta": 6},
-    },
-    "Retro Summer": {
-        "grupo": "Style",
-        "ajustes": {"temperatura": 12, "saturacion": 8, "vibrance": 12,
-                    "contraste": 6, "negros": 10, "luces": -6},
-        "efectos": {"grano": 14, "vineta": 14, "fuga_luz": 18},
-    },
-}
-# Lista de presets que se muestran en la lista: todos, por grupo o favoritos.
-GRUPOS_PRESET = ("All groups", "Favourites") + PRESETS_GRUPOS
-# Relación de la foto que se publica. "Original" deja la de siempre.
-RELACIONES = {
-    "Original": None, "1:1": 1.0, "4:5": 0.8, "5:4": 5.0 / 4.0,
-    "16:9": 16.0 / 9.0, "9:16": 9.0 / 16.0,
-}
-FONDOS_FOTO = ("Border colour", "Blurred photo", "Photo colour")
-COLORES_BORDE = {
-    "White": "#ffffff", "Cream": "#f5ecd9", "Black": "#111111",
-    "Gray": "#8a8f98",
-}
-# Pasos que guarda Deshacer para la edición, el marco y la firma.
-HISTORIAL_MAX = 120
-
-
-def _canales(imagen, rojo=0, verde=0, azul=0):
-    """Suma o resta luz a cada canal de color, sin pasarse de 0 ni de 255."""
-    salida = []
-    for canal, delta in zip(imagen.split()[:3], (rojo, verde, azul)):
-        salida.append(canal.point(lambda v, d=delta: max(0, min(255, v + d))))
-    return Image.merge("RGB", salida)
-
-
-def _numero_ajuste(valor, minimo, maximo, defecto=0):
-    """Convierte un valor de control a entero dentro del rango pedido."""
-    try:
-        return min(max(int(round(float(valor))), minimo), maximo)
-    except (TypeError, ValueError):
-        return defecto
-
-
-def _hex_color(valor, por_defecto="#ffffff"):
-    """Devuelve el color hex como tupla RGB; si no sirve, usa el de reserva."""
-    try:
-        return ImageColor.getrgb(str(valor))
-    except (ValueError, AttributeError, TypeError):
-        return ImageColor.getrgb(por_defecto)
-
-
-def _color_hex(valor, por_defecto):
-    """Devuelve un color «#rrggbb» en minúsculas, o el de reserva."""
-    texto = str(valor or "").strip().lower()
-    if re.fullmatch(r"#[0-9a-f]{6}", texto):
-        return texto
-    return por_defecto
-
-
-def _rgb_hex(valor, por_defecto):
-    """Color RGB de un texto «#rrggbb»; si no sirve, usa el de reserva."""
-    return ImageColor.getrgb(_color_hex(valor, por_defecto))
-
-
-def _tabla_curva(funcion):
-    """Tabla de 256 valores para los tres canales, con una curva suave."""
-    return [
-        max(0, min(255, int(round(funcion(v))))) for v in range(256)
-    ] * 3
-
-
-def _medias_caja(datos, ancho, alto, radio):
-    """Media de una imagen de numeros en una ventana cuadrada (tabla de sumas)."""
-    integral = [0.0] * ((ancho + 1) * (alto + 1))
-    for y in range(alto):
-        suma = 0.0
-        base = y * ancho
-        fila = (y + 1) * (ancho + 1)
-        previa = fila - (ancho + 1)
-        for x in range(ancho):
-            suma += datos[base + x]
-            integral[fila + x + 1] = integral[previa + x + 1] + suma
-    salida = [0.0] * (ancho * alto)
-    for y in range(alto):
-        y0 = max(0, y - radio)
-        y1 = min(alto, y + radio + 1)
-        fila0 = y0 * (ancho + 1)
-        fila1 = y1 * (ancho + 1)
-        for x in range(ancho):
-            x0 = max(0, x - radio)
-            x1 = min(ancho, x + radio + 1)
-            total = (
-                integral[fila1 + x1] - integral[fila0 + x1]
-                - integral[fila1 + x0] + integral[fila0 + x0]
-            )
-            salida[y * ancho + x] = total / ((x1 - x0) * (y1 - y0))
-    return salida
-
-
-def _filtro_guiado(gris, radio=8, eps=420.0):
-    """Suaviza una imagen L sin cruzar los bordes (filtro guiado).
-
-    Se usa como base del tono local: las luces y las sombras se mueven
-    sobre una copia suave y la foto conserva sus bordes, sin halos.
-    """
-    ancho, alto = gris.size
-    datos = [float(v) for v in gris.tobytes()]
-    media_i = _medias_caja(datos, ancho, alto, radio)
-    media_ii = _medias_caja([v * v for v in datos], ancho, alto, radio)
-    a = [0.0] * (ancho * alto)
-    b = [0.0] * (ancho * alto)
-    for i in range(ancho * alto):
-        mi = media_i[i]
-        varianza = max(0.0, media_ii[i] - mi * mi)
-        ai = varianza / (varianza + eps)
-        a[i] = ai
-        b[i] = mi * (1.0 - ai)
-    media_a = _medias_caja(a, ancho, alto, radio)
-    media_b = _medias_caja(b, ancho, alto, radio)
-    salida = bytearray(ancho * alto)
-    for i in range(ancho * alto):
-        salida[i] = max(
-            0, min(255, int(round(media_a[i] * datos[i] + media_b[i])))
-        )
-    return Image.frombytes("L", (ancho, alto), bytes(salida))
-
-
-def _curva_tono(v, luces=0, blancos=0, sombras=0, negros=0):
-    """Valor de la curva de tono (0 a 255): luces, blancos, sombras y negros."""
-    if luces:
-        if luces < 0:
-            k = -luces / 100.0
-            v = v - k * 95 * (v / 255.0) ** 2.2
-        else:
-            k = luces / 100.0
-            v = v + k * 70 * (v / 255.0) ** 2.2
-    if blancos:
-        if blancos > 0:
-            k = blancos / 100.0
-            v = v + k * 85 * (v / 255.0) ** 4
-        else:
-            k = -blancos / 100.0
-            v = v - k * 85 * (v / 255.0) ** 3.5
-    if sombras:
-        if sombras > 0:
-            k = sombras / 100.0
-            v = v + k * 110 * (1 - v / 255.0) ** 2
-        else:
-            k = -sombras / 100.0
-            v = v * (1 - k * 0.4 * (1 - v / 255.0))
-    if negros:
-        if negros > 0:
-            k = negros / 100.0
-            v = v + k * 62 * (1 - v / 255.0) ** 3.2
-        else:
-            k = -negros / 100.0
-            v = v - k * 90 * (1 - v / 255.0) ** 3.2
-    return max(0.0, min(255.0, v))
-
-
-def _tono_local(imagen, luces=0, blancos=0, sombras=0, negros=0):
-    """Mueve luces, blancos, sombras y negros sin halos en los bordes.
-
-    La curva se calcula sobre una base suave de la foto (filtro guiado) y a
-    la foto solo se le suma el cambio: los bordes mantienen su contraste.
-    """
-    ancho, alto = imagen.size
-    escala = min(1.0, float(TONO_GUIADO_LADO) / max(1, max(ancho, alto)))
-    if escala < 1.0:
-        medida = (
-            max(8, int(round(ancho * escala))),
-            max(8, int(round(alto * escala))),
-        )
-        gris = imagen.convert("L").resize(medida, Image.Resampling.BILINEAR)
-    else:
-        gris = imagen.convert("L")
-    radio = max(4, int(round(min(gris.size) / 10.0)))
-    base = _filtro_guiado(gris, radio=radio, eps=420.0)
-    tabla = [
-        max(-255, min(255, int(round(
-            _curva_tono(v, luces, blancos, sombras, negros) - v
-        )))) + 128
-        for v in range(256)
-    ]
-    cambio = base.point(tabla)
-    if cambio.size != imagen.size:
-        cambio = cambio.resize(imagen.size, Image.Resampling.BICUBIC)
-    return ImageChops.add(
-        imagen, Image.merge("RGB", (cambio, cambio, cambio)),
-        scale=1.0, offset=-128,
-    )
-
-
-def _mover_banda_hsv(imagen, centro, tono=0, saturacion=0, luminancia=0,
-                     ancho=20.0, suave=10.0):
-    """Mueve el tono, la saturacion o la luz de una banda de color.
-
-    Solo cambia los pixeles de color cuyo tono cae dentro de la banda; el
-    borde de la banda se mezcla poco a poco con el resto de la foto.
-    """
-    if not (tono or saturacion or luminancia):
-        return imagen
-    tono_hsv, saturacion_hsv, valor_hsv = imagen.convert("HSV").split()
-
-    def cerca(x):
-        distancia = abs(x - centro)
-        distancia = min(distancia, 256.0 - distancia)
-        if distancia <= ancho:
-            return 255
-        return max(0, int(round(
-            255 * (1.0 - (distancia - ancho) / float(suave))
-        )))
-
-    mascara = ImageChops.multiply(
-        tono_hsv.point(cerca),
-        saturacion_hsv.point(lambda x: min(255, int(x * 255 / 45))),
-    )
-    if mascara.getextrema()[1] <= 0:
-        return imagen
-    if tono:
-        giro = int(round(tono * 0.30))
-        tono_hsv = tono_hsv.point(lambda x, g=giro: (x + g) % 256)
-    if saturacion:
-        k = 1 + saturacion / 100.0
-        saturacion_hsv = saturacion_hsv.point(
-            lambda x, k=k: min(255, int(round(x * k)))
-        )
-    if luminancia:
-        if luminancia > 0:
-            k = luminancia / 100.0
-            valor_hsv = valor_hsv.point(
-                lambda x, k=k: min(255, int(round(x + k * 70 * (x / 255.0))))
-            )
-        else:
-            k = 1 + luminancia / 100.0 * 0.6
-            valor_hsv = valor_hsv.point(lambda x, k=k: int(round(x * k)))
-    cambia = Image.merge(
-        "HSV", (tono_hsv, saturacion_hsv, valor_hsv)
-    ).convert("RGB")
-    return Image.composite(cambia, imagen, mascara)
-
-
-def aplicar_mezclador(imagen, mezclador=None):
-    """Aplica el mezclador de 8 colores: tono, saturacion y luz por color."""
-    if not isinstance(mezclador, dict):
-        return imagen
-    for clave, _texto, centro in COLORES_MEZCLA:
-        datos = mezclador.get(clave)
-        if not isinstance(datos, dict):
-            continue
-        tono = _numero_ajuste(datos.get("tono", 0), -100, 100)
-        saturacion = _numero_ajuste(datos.get("saturacion", 0), -100, 100)
-        luminancia = _numero_ajuste(datos.get("luminancia", 0), -100, 100)
-        if tono or saturacion or luminancia:
-            imagen = _mover_banda_hsv(
-                imagen, centro, tono, saturacion, luminancia,
-                ancho=18.0, suave=10.0,
-            )
-    return imagen
-
-
-def aplicar_gradacion(imagen, gradacion=None):
-    """Graduacion de color: tinte en sombras, medios y luces."""
-    if not isinstance(gradacion, dict):
-        return imagen
-    gris = imagen.convert("L")
-    for zona, _texto, fuerza_clave in ZONAS_GRADACION:
-        fuerza = _numero_ajuste(gradacion.get(fuerza_clave, 0), 0, 100)
-        if not fuerza:
-            continue
-        color = _rgb_hex(gradacion.get(zona), GRADACION_COLORES[zona])
-        if zona == "sombras":
-            mascara = gris.point(
-                lambda v: int(round(255 * (1 - v / 255.0) ** 2))
-            )
-        elif zona == "luces":
-            mascara = gris.point(
-                lambda v: int(round(255 * (v / 255.0) ** 2))
-            )
-        else:
-            mascara = gris.point(
-                lambda v: int(round(
-                    255 * 4 * (v / 255.0) * (1 - v / 255.0)
-                ))
-            )
-        k = fuerza / 100.0 * 0.85
-        mascara = mascara.point(lambda a, k=k: int(round(a * k)))
-        # En soft light el gris 128 no cambia nada: el color elige el tinte.
-        tenue = tuple(
-            int(round(128 + (canal - 128) * min(1.0, k * 1.15)))
-            for canal in color
-        )
-        tinte = Image.new("RGB", imagen.size, tenue)
-        pintada = ImageChops.soft_light(imagen, tinte)
-        imagen = Image.composite(pintada, imagen, mascara)
-    return imagen
-
-
-# --- OkLCh: espacio de color para vibrance y Point Colour ---
-
-_OKLCH_LUT = 33          # entradas por canal de la tabla de color 3D
-_OKLCH_MIN_CROMA = 0.05  # debajo de esto un pixel casi no tiene color
-
-
-def _srgb_a_lineal(canal):
-    """Pasa un canal sRGB (0 a 1) a luz lineal."""
-    if canal <= 0.04045:
-        return canal / 12.92
-    return ((canal + 0.055) / 1.055) ** 2.4
-
-
-def _lineal_a_srgb(canal):
-    """Pasa un canal de luz lineal (0 a 1) a sRGB (0 a 1)."""
-    if canal <= 0.0:
-        return 0.0
-    if canal >= 1.0:
-        return 1.0
-    if canal <= 0.0031308:
-        return 12.92 * canal
-    return 1.055 * canal ** (1.0 / 2.4) - 0.055
-
-
-def _srgb_a_oklch(rojo, verde, azul):
-    """sRGB (0 a 1) a OkLCh: luz, croma y tono en grados (0 a 360).
-
-    OkLCh es un espacio de color pensado para que un cambio de luz o de
-    color se note parejo en toda la foto.
-    """
-    r = _srgb_a_lineal(rojo)
-    g = _srgb_a_lineal(verde)
-    b = _srgb_a_lineal(azul)
-    l = math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-    m = math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-    s = math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
-    luz = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
-    a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
-    b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
-    croma = math.hypot(a, b)
-    if croma < 1e-6:
-        return luz, 0.0, 0.0
-    return luz, croma, math.degrees(math.atan2(b, a)) % 360.0
-
-
-def _oklch_a_srgb(luz, croma, tono):
-    """OkLCh a sRGB (0 a 1). Lo que sale del espacio sRGB se recorta."""
-    giro = math.radians(tono)
-    a = croma * math.cos(giro)
-    b = croma * math.sin(giro)
-    l_ = luz + 0.3963377774 * a + 0.2158037573 * b
-    m_ = luz - 0.1055613458 * a - 0.0638541728 * b
-    s_ = luz - 0.0894841775 * a - 1.2914855480 * b
-    l = l_ * l_ * l_
-    m = m_ * m_ * m_
-    s = s_ * s_ * s_
-    rojo = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
-    verde = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
-    azul = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
-    return (
-        _lineal_a_srgb(min(1.0, max(0.0, rojo))),
-        _lineal_a_srgb(min(1.0, max(0.0, verde))),
-        _lineal_a_srgb(min(1.0, max(0.0, azul))),
-    )
-
-
-def _rgb_a_oklch(rojo, verde, azul):
-    """Como _srgb_a_oklch, con los canales de 0 a 255."""
-    return _srgb_a_oklch(rojo / 255.0, verde / 255.0, azul / 255.0)
-
-
-def _oklch_a_rgb(luz, croma, tono):
-    """Como _oklch_a_srgb, con los canales de 0 a 255."""
-    r, g, b = _oklch_a_srgb(luz, croma, tono)
-    return (
-        int(round(r * 255.0)), int(round(g * 255.0)), int(round(b * 255.0))
-    )
-
-
-@lru_cache(maxsize=8)
-def _lut_vibrance(vibrance):
-    """Tabla de color 3D para la vibrance, en OkLCh.
-
-    La tabla se guarda: al mover el deslizador solo se arma una vez por
-    valor, y el resto de la foto se cambia de una pasada.
-    """
-    k = vibrance / 100.0
-
-    def cambiar(r, g, b):
-        luz, croma, tono = _srgb_a_oklch(r, g, b)
-        if croma <= 1e-4:
-            return r, g, b
-        if k > 0:
-            # Los colores apagados ganan mas color que los ya vivos.
-            nuevo = croma + k * 1.15 * croma * (1.0 - croma / 0.30)
-        else:
-            nuevo = croma * (1.0 + k * 0.55)
-        return _oklch_a_srgb(luz, max(0.0, nuevo), tono)
-
-    return ImageFilter.Color3DLUT.generate(_OKLCH_LUT, cambiar)
-
-
-@lru_cache(maxsize=8)
-def _lut_punto_color(tono_ref, tono, saturacion, luminancia, rango):
-    """Tabla de color 3D para Point Colour, en OkLCh."""
-    k_tono = tono / 100.0 * 42.0
-    k_sat = saturacion / 100.0
-    k_lum = luminancia / 100.0
-    k_luz = 0.40 if k_lum > 0 else 0.60
-    ancho = 8.5 + rango * 0.6
-
-    def cambiar(r, g, b):
-        luz, croma, tono_px = _srgb_a_oklch(r, g, b)
-        distancia = abs(tono_px - tono_ref)
-        distancia = min(distancia, 360.0 - distancia)
-        if distancia > ancho:
-            peso = 1.0 - (distancia - ancho) / 17.0
-            if peso <= 0.0:
-                return r, g, b
-        else:
-            peso = 1.0
-        if croma < _OKLCH_MIN_CROMA:
-            peso *= croma / _OKLCH_MIN_CROMA
-            if peso <= 0.0:
-                return r, g, b
-        nueva_luz = luz * (1.0 + k_luz * k_lum)
-        nueva_croma = max(0.0, croma * (1.0 + k_sat))
-        nr, ng, nb = _oklch_a_srgb(
-            min(1.0, max(0.0, nueva_luz)), nueva_croma, tono_px + k_tono
-        )
-        return (
-            r + peso * (nr - r),
-            g + peso * (ng - g),
-            b + peso * (nb - b),
-        )
-
-    return ImageFilter.Color3DLUT.generate(_OKLCH_LUT, cambiar)
-
-
-def aplicar_punto_color(imagen, punto=None):
-    """Point colour: retoca el tono, la saturacion o la luz de un solo color.
-
-    Trabaja en OkLCh: el tono gira en grados, la saturacion sube o baja la
-    croma y la luminancia cambia solo la luz del color elegido.
-    """
-    if not isinstance(punto, dict):
-        return imagen
-    color = str(punto.get("color") or "").strip().lower()
-    if not re.fullmatch(r"#[0-9a-f]{6}", color):
-        return imagen
-    tono = _numero_ajuste(punto.get("tono", 0), -100, 100)
-    saturacion = _numero_ajuste(punto.get("saturacion", 0), -100, 100)
-    luminancia = _numero_ajuste(punto.get("luminancia", 0), -100, 100)
-    if not (tono or saturacion or luminancia):
-        return imagen
-    rojo, verde, azul = _rgb_hex(color, "#808080")
-    _luz, croma, tono_ref = _rgb_a_oklch(rojo, verde, azul)
-    if croma < 0.02:
-        # Un gris no tiene tono que cambiar.
-        return imagen
-    rango = _numero_ajuste(punto.get("rango", 40), 0, 100)
-    return imagen.filter(
-        _lut_punto_color(
-            round(tono_ref, 1), tono, saturacion, luminancia, rango
-        )
-    )
-
-
-def aplicar_ajustes(imagen, ajustes=None, mezclador=None, gradacion=None,
-                    punto_color=None):
-    """Aplica los ajustes de luz y color de la vista previa.
-
-    Cada valor va de -100 a 100, y 0 deja la foto igual. Despues de los
-    deslizadores van el mezclador de color, la graduacion y Point colour.
-    """
-    fuente = ajustes if isinstance(ajustes, dict) else {}
-    valores = {
-        clave: _numero_ajuste(fuente.get(clave, 0), -100, 100)
-        for clave in AJUSTES_DEFECTO
-    }
-    if any(valores.values()):
-        exposicion = valores["exposicion"]
-        if exposicion:
-            # En pasos de luz: +50 sube un paso (el doble de luz) y -50 lo baja.
-            ev = exposicion / 50.0
-            tabla = _tabla_curva(
-                lambda v: 255.0 * ((v / 255.0) ** (2 ** (-ev)))
-            )
-            imagen = imagen.point(tabla)
-        brillo = valores["brillo"]
-        if brillo:
-            imagen = ImageEnhance.Brightness(imagen).enhance(2 ** (brillo / 100.0))
-        contraste = valores["contraste"]
-        if contraste:
-            imagen = ImageEnhance.Contrast(imagen).enhance(1 + contraste / 220.0)
-        luces = valores["luces"]
-        blancos = valores["blancos"]
-        sombras = valores["sombras"]
-        negros = valores["negros"]
-        if luces or blancos or sombras or negros:
-            imagen = _tono_local(imagen, luces, blancos, sombras, negros)
-        saturacion = valores["saturacion"]
-        if saturacion:
-            imagen = ImageEnhance.Color(imagen).enhance(1 + saturacion / 100.0)
-    vibrance = valores["vibrance"]
-    if vibrance:
-        # En OkLCh se levanta el color (la croma) de los tonos apagados sin
-        # mover la luz de cada pixel.
-        viva = imagen.filter(_lut_vibrance(vibrance))
-        # La vibrance cuida los tonos de piel: alli el cambio es mas suave.
-        piel = _mascara_piel(imagen)
-        piel = piel.filter(ImageFilter.GaussianBlur(1.5))
-        piel = piel.point(lambda v: int(round(v * 0.6)))
-        imagen = Image.composite(imagen, viva, piel)
-    temperatura = valores["temperatura"]
-    if temperatura:
-        delta = int(round(temperatura * 0.35))
-        imagen = _canales(imagen, delta, 0, -delta)
-    tinte = valores["tinte"]
-    if tinte:
-        delta = int(round(tinte * 0.3))
-        imagen = _canales(imagen, delta, -int(round(delta * 0.8)), delta)
-    matiz = valores["matiz"]
-    if matiz:
-        # El tono de Pillow da la vuelta completa en 256 pasos.
-        tono_hsv, saturacion_hsv, valor_hsv = imagen.convert("HSV").split()
-        giro_hsv = int(round(matiz * 1.28))
-        tono_hsv = tono_hsv.point(lambda x, g=giro_hsv: (x + g) % 256)
-        imagen = Image.merge(
-            "HSV", (tono_hsv, saturacion_hsv, valor_hsv)
-        ).convert("RGB")
-    nitidez = valores["nitidez"]
-    if nitidez:
-        imagen = ImageEnhance.Sharpness(imagen).enhance(1 + nitidez / 100.0)
-    textura = valores["textura"]
-    if textura:
-        lado = max(1, min(imagen.size))
-        if textura > 0:
-            k = textura / 100.0
-            imagen = imagen.filter(
-                ImageFilter.UnsharpMask(
-                    radius=max(1.0, lado / 480.0),
-                    percent=int(round(40 + k * 140)), threshold=2,
-                )
-            )
-        else:
-            k = -textura / 100.0
-            suave = imagen.filter(
-                ImageFilter.GaussianBlur(max(0.6, lado / 900.0 + 0.8 * k))
-            )
-            imagen = Image.blend(imagen, suave, k * 0.7)
-    claridad = valores["claridad"]
-    if claridad:
-        if claridad > 0:
-            radio = max(2.0, imagen.width / 110.0)
-            imagen = imagen.filter(
-                ImageFilter.UnsharpMask(
-                    radius=radio, percent=int(claridad * 1.7), threshold=3
-                )
-            )
-        else:
-            k = -claridad / 100.0
-            suave = imagen.filter(
-                ImageFilter.GaussianBlur(max(1.0, imagen.width / 260.0))
-            )
-            imagen = Image.blend(imagen, suave, k * 0.55)
-    dehaze = valores["dehaze"]
-    if dehaze:
-        if dehaze > 0:
-            k = dehaze / 100.0
-            lado = max(1, min(imagen.size))
-            imagen = imagen.filter(
-                ImageFilter.UnsharpMask(
-                    radius=max(6.0, lado / 22.0),
-                    percent=int(round(40 + k * 130)),
-                    threshold=1,
-                )
-            )
-        else:
-            # Hacia la izquierda se añade un velo gris, como neblina.
-            k = -dehaze / 100.0
-            velo = Image.new("RGB", imagen.size, (206, 212, 220))
-            imagen = Image.blend(imagen, velo, 0.45 * k)
-            imagen = ImageEnhance.Contrast(imagen).enhance(1 - 0.18 * k)
-    ruido_color = valores["ruido_color"]
-    if ruido_color > 0:
-        # El ruido de color vive en Cb y Cr: se suavizan sin tocar la luz.
-        k = ruido_color / 100.0
-        luz_y, cb, cr = imagen.convert("YCbCr").split()
-        radio = 0.6 + 2.0 * k
-        cb = cb.filter(ImageFilter.GaussianBlur(radio))
-        cr = cr.filter(ImageFilter.GaussianBlur(radio))
-        imagen = Image.merge("YCbCr", (luz_y, cb, cr)).convert("RGB")
-    ruido = valores["ruido"]
-    if ruido > 0:
-        k = ruido / 100.0
-        suave = imagen.filter(ImageFilter.MedianFilter(3))
-        suave = suave.filter(ImageFilter.GaussianBlur(0.5 + 1.3 * k))
-        detalle = ImageChops.difference(imagen, suave).convert("L")
-        # En zonas planas manda la copia suave; en los bordes, la foto.
-        mascara = detalle.point(
-            lambda v, k=k: int(round(k * 255 * max(0.0, 1.0 - v / 55.0)))
-        )
-        imagen = Image.composite(suave, imagen, mascara)
-    mascara_enfoque = valores["mascara_enfoque"]
-    if mascara_enfoque > 0:
-        # Focus mask: el umbral deja fuera las zonas planas; solo se afilan
-        # los bordes y el detalle de la foto.
-        k = mascara_enfoque / 100.0
-        lado = max(1, min(imagen.size))
-        imagen = imagen.filter(
-            ImageFilter.UnsharpMask(
-                radius=max(1.2, lado / 700.0),
-                percent=int(round(50 + k * 150)),
-                threshold=int(round(2 + k * 22)),
-            )
-        )
-    imagen = aplicar_mezclador(imagen, mezclador)
-    imagen = aplicar_gradacion(imagen, gradacion)
-    return aplicar_punto_color(imagen, punto_color)
-
-
-def _auto_luz(imagen):
-    """Brillo y contraste para los deslizadores, mirando el histograma.
-
-    Estira las sombras y las luces hasta casi todo el rango y acerca la
-    luz media al centro. Devuelve (brillo, contraste) de -100 a 100.
-    """
-    gris = ImageOps.grayscale(imagen)
-    gris.thumbnail((256, 256), Image.Resampling.BILINEAR)
-    hist = gris.histogram()
-    total = float(sum(hist)) or 1.0
-
-    def percentil(parte):
-        acumulado = 0
-        for valor, veces in enumerate(hist):
-            acumulado += veces
-            if acumulado >= total * parte:
-                return valor
-        return 255
-
-    bajo = percentil(0.02)
-    alto = percentil(0.98)
-    if alto - bajo < 12:
-        bajo, alto = 0, 255
-    ganancia = 236.0 / max(1, alto - bajo)
-    contraste = _numero_ajuste((ganancia - 1.0) * 220.0, -100, 100)
-    factor_contraste = 1 + contraste / 220.0
-
-    def media_con(brillo):
-        """Luz media de la foto con ese brillo y el contraste elegido."""
-        factor_brillo = 2 ** (brillo / 100.0)
-        suma = 0.0
-        for valor, veces in enumerate(hist):
-            if not veces:
-                continue
-            v = min(255.0, valor * factor_brillo)
-            v = (v - 128.0) * factor_contraste + 128.0
-            suma += min(255.0, max(0.0, v)) * veces
-        return suma / total
-
-    # El brillo que más acerca la luz media al centro (126 de 255).
-    minimo, maximo = -100.0, 100.0
-    for _ in range(18):
-        medio = (minimo + maximo) / 2.0
-        if media_con(medio) < 126.0:
-            minimo = medio
-        else:
-            maximo = medio
-    brillo = _numero_ajuste((minimo + maximo) / 2.0, -100, 100)
-    return brillo, contraste
-
-
-@lru_cache(maxsize=4)
-def _mascara_vineta(lado=96):
-    """Máscara de la viñeta: negra en el centro y blanca en las esquinas."""
-    centro = (lado - 1) / 2.0
-    radio = (centro * centro + centro * centro) ** 0.5
-    datos = bytearray()
-    for y in range(lado):
-        for x in range(lado):
-            distancia = ((x - centro) ** 2 + (y - centro) ** 2) ** 0.5 / radio
-            parte = min(1.0, max(0.0, (distancia - 0.35) / 0.65))
-            datos.append(int(round(255 * parte ** 1.8)))
-    return Image.frombytes("L", (lado, lado), bytes(datos))
-
-
-@lru_cache(maxsize=4)
-def _mascara_fuga(lado=64):
-    """Máscara de la fuga de luz: clara en la esquina de arriba a la derecha."""
-    datos = bytearray()
-    for y in range(lado):
-        for x in range(lado):
-            dx = (lado - 1 - x) / float(lado - 1)
-            dy = y / float(lado - 1)
-            distancia = (dx * dx + dy * dy) ** 0.5 / 1.41421356
-            parte = max(0.0, 1.0 - distancia)
-            datos.append(int(round(255 * parte ** 1.6)))
-    return Image.frombytes("L", (lado, lado), bytes(datos))
-
-
-@lru_cache(maxsize=4)
-def _banda_prisma(lado=160, angulo=34):
-    """Color del prisma: espectro diagonal que cubre toda la imagen."""
-    rad = math.radians(angulo)
-    cos_a, sin_a = math.cos(rad), math.sin(rad)
-    maximo = (lado - 1) * (cos_a + sin_a)
-    # Rampa diagonal directa: de 0 a 255 en todo el cuadro, sin bordes.
-    datos = bytearray()
-    for y in range(lado):
-        for x in range(lado):
-            avance = (x * cos_a + y * sin_a) / maximo
-            datos.append(int(round(255 * min(1.0, max(0.0, avance)))))
-    diagonal = Image.frombytes("L", (lado, lado), bytes(datos))
-    # La máscara es blanca en todo el cuadro: el prisma cubre la foto.
-    mascara = Image.new("L", (lado, lado), 255)
-    canales = [
-        diagonal.point(
-            lambda v, fase=fase: int(
-                round(127.5 + 127.5 * math.sin(
-                    v / 255.0 * 6 * math.pi + fase
-                ))
-            )
-        )
-        for fase in (0.0, 2.0944, 4.1888)
-    ]
-    return mascara, Image.merge("RGB", canales)
-
-
-def aplicar_efectos(imagen, efectos=None,
-                    tono_sombras=TONO_SOMBRAS_DEFECTO,
-                    tono_luces=TONO_LUCES_DEFECTO,
-                    duo_negro=DUO_NEGRO_DEFECTO,
-                    duo_claro=DUO_CLARO_DEFECTO,
-                    pop_color=POP_COLOR_DEFECTO,
-                    fuga_color=FUGA_COLOR_DEFECTO):
-    """Aplica los efectos creativos de la vista previa.
-
-    Cada valor va de 0 a 100, y 0 deja la foto igual. Los colores de
-    Split tone, Duotone, Color pop y Light leak se eligen aparte.
-    """
-    if not isinstance(efectos, dict):
-        return imagen
-    valores = {
-        clave: _numero_ajuste(efectos.get(clave, 0), 0, 100)
-        for clave in EFECTOS_DEFECTO
-    }
-    if not any(valores.values()):
-        return imagen
-    ancho, alto = imagen.size
-    lado = max(1, min(ancho, alto))
-    resplandor = valores["resplandor"]
-    if resplandor:
-        radio = max(1.5, ancho / 90.0 + resplandor / 100.0 * ancho / 35.0)
-        suave = imagen.filter(ImageFilter.GaussianBlur(radio))
-        suave = ImageEnhance.Brightness(suave).enhance(1 + resplandor / 150.0)
-        brillo = ImageChops.screen(imagen, suave)
-        imagen = Image.blend(imagen, brillo, resplandor / 100.0 * 0.7)
-    orton = valores["orton"]
-    if orton:
-        k = orton / 100.0
-        suave = imagen.filter(ImageFilter.GaussianBlur(max(2.0, lado / 45.0)))
-        suave = ImageEnhance.Brightness(suave).enhance(1 + 0.22 * k)
-        mezcla = ImageChops.screen(imagen, suave)
-        imagen = Image.blend(imagen, mezcla, 0.75 * k)
-    duotono = valores["duotono"]
-    if duotono:
-        k = duotono / 100.0
-        gris = ImageOps.grayscale(imagen)
-        duo = ImageOps.colorize(
-            gris,
-            black=_rgb_hex(duo_negro, DUO_NEGRO_DEFECTO),
-            white=_rgb_hex(duo_claro, DUO_CLARO_DEFECTO),
-        )
-        imagen = Image.blend(imagen, duo, k)
-    split = valores["split_toning"]
-    if split:
-        k = split / 100.0
-        gris = imagen.convert("L")
-        sombras = gris.point(
-            lambda v, k=k: int(round(((1 - v / 255.0) ** 2.4) * 255 * k))
-        )
-        frio = ImageChops.multiply(
-            imagen,
-            Image.new(
-                "RGB", imagen.size,
-                _rgb_hex(tono_sombras, TONO_SOMBRAS_DEFECTO),
-            ),
-        )
-        imagen = Image.composite(frio, imagen, sombras)
-        calidas = gris.point(
-            lambda v, k=k: int(round(((v / 255.0) ** 2.4) * 255 * k))
-        )
-        calido = ImageChops.screen(
-            imagen,
-            Image.new(
-                "RGB", imagen.size,
-                _rgb_hex(tono_luces, TONO_LUCES_DEFECTO),
-            ),
-        )
-        imagen = Image.composite(calido, imagen, calidas)
-    pop = valores["color_pop"]
-    if pop:
-        k = pop / 100.0
-        rojo_c, verde_c, azul_c = _rgb_hex(pop_color, POP_COLOR_DEFECTO)
-        tono_obj = colorsys.rgb_to_hsv(
-            rojo_c / 255.0, verde_c / 255.0, azul_c / 255.0
-        )[0] * 255.0
-
-        def _cerca(x):
-            distancia = abs(x - tono_obj)
-            distancia = min(distancia, 256.0 - distancia)
-            return int(round(
-                255 * min(1.0, max(0.0, (34.0 - distancia) / 14.0))
-            ))
-
-        tono_hsv, saturacion_hsv, _valor = imagen.convert("HSV").split()
-        # Los grises y los tonos lejanos al elegido se quedan sin color.
-        mascara = ImageChops.multiply(
-            tono_hsv.point(_cerca),
-            saturacion_hsv.point(
-                lambda x: int(round(
-                    255 * min(1.0, max(0.0, (x - 28) / 40.0))
-                ))
-            ),
-        )
-        gris = ImageOps.grayscale(imagen).convert("RGB")
-        con_pop = Image.composite(imagen, gris, mascara)
-        imagen = Image.blend(imagen, con_pop, k)
-    fuga = valores["fuga_luz"]
-    if fuga:
-        k = fuga / 100.0
-        mascara = _mascara_fuga().resize(imagen.size, Image.Resampling.BICUBIC)
-        mascara = mascara.point(lambda a, k=k: int(round(a * k * 0.9)))
-        luz = Image.new(
-            "RGB", imagen.size, _rgb_hex(fuga_color, FUGA_COLOR_DEFECTO)
-        )
-        con_fuga = ImageChops.screen(imagen, luz)
-        imagen = Image.composite(con_fuga, imagen, mascara)
-    aberracion = valores["aberracion"]
-    if aberracion:
-        k = aberracion / 100.0
-        desplazamiento = int(round(ancho * 0.012 * k))
-        if desplazamiento:
-            rojo, verde, azul = imagen.split()
-            rojo = rojo.resize(
-                (ancho + 2 * desplazamiento, alto + 2 * desplazamiento),
-                Image.Resampling.BICUBIC,
-            ).crop(
-                (desplazamiento, desplazamiento,
-                 desplazamiento + ancho, desplazamiento + alto)
-            )
-            azul = azul.resize(
-                (max(1, ancho - 2 * desplazamiento),
-                 max(1, alto - 2 * desplazamiento)),
-                Image.Resampling.BICUBIC,
-            ).resize((ancho, alto), Image.Resampling.BICUBIC)
-            imagen = Image.merge("RGB", (rojo, verde, azul))
-    tilt = valores["tilt_shift"]
-    if tilt:
-        k = tilt / 100.0
-        radio = (1.0 + tilt / 10.0) * max(1.0, lado / 700.0)
-        fondo = imagen.filter(ImageFilter.GaussianBlur(radio))
-        mascara = Image.new("L", imagen.size, 255)
-        dibujo = ImageDraw.Draw(mascara)
-        dibujo.rectangle((0, alto * 0.36, ancho, alto * 0.64), fill=0)
-        mascara = mascara.filter(
-            ImageFilter.GaussianBlur(max(3.0, alto * 0.07))
-        )
-        mascara = mascara.point(lambda a, k=k: int(round(a * k)))
-        imagen = Image.composite(fondo, imagen, mascara)
-    prisma = valores["prisma"]
-    if prisma:
-        k = prisma / 100.0
-        banda, color = _banda_prisma()
-        banda = banda.resize(imagen.size, Image.Resampling.BICUBIC)
-        color = color.resize(imagen.size, Image.Resampling.BICUBIC)
-        con_prisma = Image.composite(
-            ImageChops.screen(imagen, color), imagen, banda
-        )
-        imagen = Image.blend(imagen, con_prisma, k)
-    vineta = valores["vineta"]
-    if vineta:
-        mascara = _mascara_vineta().resize(
-            imagen.size, Image.Resampling.BICUBIC
-        )
-        fuerza = vineta / 100.0
-        mascara = mascara.point(lambda a, k=fuerza: int(round(a * k)))
-        negro = Image.new("RGB", imagen.size, (0, 0, 0))
-        imagen = Image.composite(negro, imagen, mascara)
-    grano = valores["grano"]
-    if grano:
-        sigma = 4 + grano * 0.14
-        ruido = Image.effect_noise(imagen.size, sigma).convert("RGB")
-        imagen = ImageChops.add(imagen, ruido, scale=1.0, offset=-128)
-    vhs = valores["vhs"]
-    if vhs:
-        k = vhs / 100.0
-        desplazamiento = max(1, int(round(ancho * 0.006 * k)))
-        rojo, verde, azul = imagen.split()
-        rojo = ImageChops.offset(rojo, desplazamiento, 0)
-        azul = ImageChops.offset(azul, -desplazamiento, 0)
-        imagen = Image.merge("RGB", (rojo, verde, azul))
-        patron = bytes(
-            int(round(255 - (78 * k if fila % 3 == 0 else 0)))
-            for fila in range(alto)
-        )
-        lineas = Image.frombytes("L", (1, alto), patron).resize(
-            imagen.size, Image.Resampling.NEAREST
-        )
-        imagen = ImageChops.multiply(
-            imagen, Image.merge("RGB", (lineas, lineas, lineas))
-        )
-        ruido = Image.effect_noise(imagen.size, 6 + 16 * k).convert("RGB")
-        ruido = ruido.point(
-            lambda v, k=k: int(round(128 + (v - 128) * k))
-        )
-        imagen = ImageChops.add(imagen, ruido, scale=1.0, offset=-128)
-        imagen = ImageEnhance.Color(imagen).enhance(1 - 0.18 * k)
-    polvo = valores["polvo"]
-    if polvo:
-        k = polvo / 100.0
-        azar = random.Random(1977)
-        capa = Image.new("RGBA", imagen.size, (0, 0, 0, 0))
-        dibujo = ImageDraw.Draw(capa)
-        cantidad = int(14 + 70 * k)
-        for _ in range(cantidad):
-            x = azar.uniform(0, ancho)
-            y = azar.uniform(0, alto)
-            r = azar.uniform(0.6, 2.2) * max(1.0, lado / 600.0)
-            if azar.random() < 0.6:
-                color = (255, 255, 255, azar.randint(40, 130))
-            else:
-                color = (20, 16, 12, azar.randint(40, 110))
-            dibujo.ellipse((x - r, y - r, x + r, y + r), fill=color)
-        for _ in range(max(1, int(2 + 5 * k))):
-            x = azar.uniform(0, ancho * 0.9)
-            y = azar.uniform(0, alto)
-            largo = azar.uniform(ancho * 0.02, ancho * 0.09)
-            curva = azar.uniform(-0.02, 0.02) * alto
-            dibujo.line(
-                (x, y, x + largo, y + curva),
-                fill=(255, 255, 255, azar.randint(40, 100)),
-                width=1,
-            )
-        base = imagen.convert("RGBA")
-        base.alpha_composite(capa)
-        imagen = base.convert("RGB")
-    return imagen
-
-
-def _encuadrar(imagen, zoom=1.0, centro_x=0.5, centro_y=0.5):
-    """Recorta un pedazo interior según el zoom y el centro, y lo agranda."""
-    try:
-        zoom = min(max(float(zoom or 1.0), 1.0), 3.0)
-    except (TypeError, ValueError):
-        zoom = 1.0
-    if zoom <= 1.0001:
-        return imagen
-    try:
-        centro_x = min(max(float(centro_x), 0.0), 1.0)
-        centro_y = min(max(float(centro_y), 0.0), 1.0)
-    except (TypeError, ValueError):
-        centro_x = centro_y = 0.5
-    ancho, alto = imagen.size
-    nuevo_ancho = max(1, int(round(ancho / zoom)))
-    nuevo_alto = max(1, int(round(alto / zoom)))
-    izq = int(round(centro_x * ancho - nuevo_ancho / 2))
-    arriba = int(round(centro_y * alto - nuevo_alto / 2))
-    izq = min(max(izq, 0), ancho - nuevo_ancho)
-    arriba = min(max(arriba, 0), alto - nuevo_alto)
-    recorte = imagen.crop((izq, arriba, izq + nuevo_ancho, arriba + nuevo_alto))
-    if recorte.size == (ancho, alto):
-        return recorte
-    return recorte.resize((ancho, alto), Image.Resampling.LANCZOS)
-
-
-def abrir_para_vista(ruta, maximo=VISTA_ORIGEN):
-    """Abre la foto y la achica para la vista previa, sin cambiar su forma."""
-    with Image.open(ruta) as original:
-        try:
-            original.draft("RGB", (maximo, maximo))
-        except AttributeError:
-            pass
-        imagen = ImageOps.exif_transpose(original)
-        imagen.thumbnail((maximo, maximo), Image.Resampling.LANCZOS)
-        return imagen
-
-
-def preset_valido(nombre):
-    """Devuelve el nombre del preset si existe, o una cadena vacía."""
-    nombre = str(nombre or "").strip()
-    return nombre if nombre in PRESETS else ""
-
-
-def componer_preset(ajustes=None, efectos=None, filtro="None",
-                    preset="", intensidad_preset=100, bn_rojo=0, bn_azul=0):
-    """Mezcla los deslizadores de la foto con un preset y su intensidad.
-
-    El preset es una capa: sus valores se suman a los deslizadores, con la
-    intensidad de 0 a 200 %. Devuelve (filtro, fuerza_filtro, ajustes,
-    efectos, bn_rojo, bn_azul).
-    """
-    fuente_ajustes = ajustes if isinstance(ajustes, dict) else {}
-    fuente_efectos = efectos if isinstance(efectos, dict) else {}
-    base_ajustes = {
-        clave: _numero_ajuste(fuente_ajustes.get(clave, 0), -100, 100)
-        for clave in AJUSTES_DEFECTO
-    }
-    base_efectos = {
-        clave: _numero_ajuste(fuente_efectos.get(clave, 0), 0, 100)
-        for clave in EFECTOS_DEFECTO
-    }
-    if filtro not in FILTROS:
-        filtro = "None"
-    fuerza = 1.0
-    bn_rojo = _numero_ajuste(bn_rojo, -100, 100)
-    bn_azul = _numero_ajuste(bn_azul, -100, 100)
-    nombre = preset_valido(preset)
-    intensidad = _numero_ajuste(intensidad_preset, 0, 200, 100)
-    if not nombre or intensidad <= 0:
-        return filtro, fuerza, base_ajustes, base_efectos, bn_rojo, bn_azul
-    k = intensidad / 100.0
-    datos = PRESETS[nombre]
-    for clave, valor in (datos.get("ajustes") or {}).items():
-        if clave in base_ajustes:
-            nuevo = base_ajustes[clave] + int(round(valor * k))
-            base_ajustes[clave] = max(-100, min(100, nuevo))
-    for clave, valor in (datos.get("efectos") or {}).items():
-        if clave in base_efectos:
-            nuevo = base_efectos[clave] + int(round(valor * k))
-            base_efectos[clave] = max(0, min(100, nuevo))
-    mezcla = datos.get("bn") or {}
-    bn_rojo = max(-100, min(100, bn_rojo + int(round(mezcla.get("rojo", 0) * k))))
-    bn_azul = max(-100, min(100, bn_azul + int(round(mezcla.get("azul", 0) * k))))
-    filtro_preset = datos.get("filtro") or ""
-    if filtro_preset and filtro == "None":
-        filtro = filtro_preset
-        # Con poca intensidad el filtro también se mezcla con la foto original.
-        fuerza = min(1.0, k)
-    return filtro, fuerza, base_ajustes, base_efectos, bn_rojo, bn_azul
-
-
-def normalizar_edicion(datos):
-    """Devuelve la edición completa de una foto, con valores seguros."""
-    datos = datos if isinstance(datos, dict) else {}
-    filtro = str(datos.get("filtro") or "None")
-    if filtro not in FILTROS:
-        filtro = "None"
-    try:
-        giro = int(round(float(datos.get("giro", 0)))) % 360
-    except (TypeError, ValueError):
-        giro = 0
-    try:
-        zoom = round(min(max(float(datos.get("zoom", 1.0)), 1.0), 3.0), 2)
-    except (TypeError, ValueError):
-        zoom = 1.0
-    try:
-        centro_x = float(datos.get("centro_x", 0.5))
-    except (TypeError, ValueError):
-        centro_x = 0.5
-    try:
-        centro_y = float(datos.get("centro_y", 0.5))
-    except (TypeError, ValueError):
-        centro_y = 0.5
-    # Con zoom, el centro del recorte no puede salirse de la foto.
-    limite = 0.5 / zoom
-    centro_x = round(min(max(centro_x, limite), 1.0 - limite), 4)
-    centro_y = round(min(max(centro_y, limite), 1.0 - limite), 4)
-    datos_ajustes = datos.get("ajustes")
-    if not isinstance(datos_ajustes, dict):
-        datos_ajustes = {}
-    datos_efectos = datos.get("efectos")
-    if not isinstance(datos_efectos, dict):
-        datos_efectos = {}
-    relacion = str(datos.get("relacion") or "Original")
-    if relacion not in RELACIONES:
-        relacion = "Original"
-    datos_bn = datos.get("bn_mezcla")
-    if not isinstance(datos_bn, dict):
-        datos_bn = {}
-    datos_mezclador = datos.get("mezclador")
-    if not isinstance(datos_mezclador, dict):
-        datos_mezclador = {}
-    datos_gradacion = datos.get("gradacion")
-    if not isinstance(datos_gradacion, dict):
-        datos_gradacion = {}
-    datos_punto = datos.get("punto_color")
-    if not isinstance(datos_punto, dict):
-        datos_punto = {}
-    return {
-        "giro": giro,
-        "voltear": bool(datos.get("voltear", False)),
-        "enderezar": _numero_ajuste(datos.get("enderezar", 0), -15, 15),
-        "perspectiva": _numero_ajuste(datos.get("perspectiva", 0), -100, 100),
-        "relacion": relacion,
-        "filtro": filtro,
-        "zoom": zoom,
-        "centro_x": centro_x,
-        "centro_y": centro_y,
-        "preset": preset_valido(datos.get("preset")),
-        "intensidad_preset": _numero_ajuste(
-            datos.get("intensidad_preset", 100), 0, 200, 100
-        ),
-        "bn_mezcla": {
-            "rojo": _numero_ajuste(datos_bn.get("rojo", 0), -100, 100),
-            "azul": _numero_ajuste(datos_bn.get("azul", 0), -100, 100),
-        },
-        "mezclador": {
-            clave: {
-                campo: _numero_ajuste(
-                    (datos_mezclador.get(clave) or {}).get(campo, 0)
-                    if isinstance(datos_mezclador.get(clave), dict) else 0,
-                    -100, 100,
-                )
-                for campo, _texto in MEZCLA_CAMPOS
-            }
-            for clave, _texto, _centro in COLORES_MEZCLA
-        },
-        "gradacion": {
-            **{
-                zona: _color_hex(
-                    datos_gradacion.get(zona), GRADACION_COLORES[zona]
-                )
-                for zona in GRADACION_COLORES
-            },
-            **{
-                fuerza: _numero_ajuste(
-                    datos_gradacion.get(fuerza, 0), 0, 100
-                )
-                for _zona, _texto, fuerza in ZONAS_GRADACION
-            },
-        },
-        "punto_color": {
-            "color": _color_hex(datos_punto.get("color"), ""),
-            "tono": _numero_ajuste(datos_punto.get("tono", 0), -100, 100),
-            "saturacion": _numero_ajuste(
-                datos_punto.get("saturacion", 0), -100, 100
-            ),
-            "luminancia": _numero_ajuste(
-                datos_punto.get("luminancia", 0), -100, 100
-            ),
-            "rango": _numero_ajuste(datos_punto.get("rango", 40), 0, 100),
-        },
-        "ajustes": {
-            clave: _numero_ajuste(datos_ajustes.get(clave, 0), -100, 100)
-            for clave in AJUSTES_DEFECTO
-        },
-        "efectos": {
-            clave: _numero_ajuste(datos_efectos.get(clave, 0), 0, 100)
-            for clave in EFECTOS_DEFECTO
-        },
-        "tono_sombras": _color_hex(
-            datos.get("tono_sombras"), TONO_SOMBRAS_DEFECTO
-        ),
-        "tono_luces": _color_hex(datos.get("tono_luces"), TONO_LUCES_DEFECTO),
-        "duo_negro": _color_hex(datos.get("duo_negro"), DUO_NEGRO_DEFECTO),
-        "duo_claro": _color_hex(datos.get("duo_claro"), DUO_CLARO_DEFECTO),
-        "pop_color": _color_hex(datos.get("pop_color"), POP_COLOR_DEFECTO),
-        "fuga_color": _color_hex(datos.get("fuga_color"), FUGA_COLOR_DEFECTO),
-        "bokeh": _numero_ajuste(datos.get("bokeh", 0), 0, 100),
-        "suavizar_piel": _numero_ajuste(datos.get("suavizar_piel", 0), 0, 100),
-    }
-
-
-def parametros_sin_color(parametros):
-    """Los mismos parametros con su encuadre, pero sin color ni efectos."""
-    datos = dict(parametros)
-    datos.update(
-        filtro="None", ajustes=None, efectos=None, preset="",
-        intensidad_preset=0, bn_mezcla={}, mezclador={}, gradacion={},
-        punto_color={}, bokeh=0, suavizar_piel=0,
-    )
-    return datos
-
-
-def parametros_sin_edicion(parametros):
-    """Los mismos parametros de la foto con luz, color y efectos apagados."""
-    datos = parametros_sin_color(parametros)
-    datos.update(enderezar=0, perspectiva=0)
-    return datos
+        return mezclar(AZUL, CIAN, t * 2)
+    return mezclar(CIAN, PLATA, (t - 0.5) * 2)
 
 
 def normalizar_marco(datos):
@@ -1894,17 +559,6 @@ def _perspectiva(imagen, valor=0):
     return imagen.transform(
         (ancho, alto), Image.Transform.QUAD, quad,
         resample=Image.Resampling.BICUBIC,
-    )
-
-
-def _mascara_piel(imagen):
-    """Devuelve una máscara L con los pixeles de tono de piel."""
-    y, cb, cr = imagen.convert("YCbCr").split()
-    rango_cb = cb.point(lambda v: 255 if 77 <= v <= 127 else 0)
-    rango_cr = cr.point(lambda v: 255 if 133 <= v <= 173 else 0)
-    rango_y = y.point(lambda v: 255 if 50 <= v <= 240 else 0)
-    return ImageChops.multiply(
-        ImageChops.multiply(rango_cb, rango_cr), rango_y
     )
 
 
@@ -2587,7 +1241,7 @@ def registrar_error(origen, error=None):
         traza = str(error or "unknown error")
     python = ".".join(str(parte) for parte in sys.version_info[:3])
     cabecera = (
-        f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}  SnaplyAI {VERSION}  "
+        f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}  LightSeeAI {VERSION}  "
         f"Python {python}  ({origen}) ---"
     )
     try:
@@ -2633,8 +1287,8 @@ def instalar_registro_errores(raiz=None):
         if not _ERROR_AVISADO:
             _ERROR_AVISADO = True
             _avisar_error(
-                "SnaplyAI",
-                "SnaplyAI found an error and saved the details in:\n"
+                "LightSeeAI",
+                "LightSeeAI found an error and saved the details in:\n"
                 f"{ruta or 'datos/error.log'}\n\n"
                 "The app will keep running. If it does not work well, "
                 "close it and open it again.",
@@ -2770,6 +1424,260 @@ def sha256_publicado(texto, nombre):
             if valor:
                 return valor
     return ""
+
+
+def _carpeta_app_anterior():
+    """Carpeta donde se instalaba la version anterior de la app."""
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / "Programs" / APP_ANTERIOR
+
+
+def _carpetas_anteriores(base):
+    """Carpetas de SnaplyAI que pueden tener los datos del usuario."""
+    candidatos = []
+    try:
+        marcador = Path(base) / MARCADOR_ORIGEN
+        if marcador.is_file():
+            texto = marcador.read_text(encoding="utf-8").strip()
+            if texto:
+                candidatos.append(Path(texto))
+    except OSError:
+        pass
+    if winreg is not None:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CLAVE_ANTERIOR) as clave:
+                valor, _tipo = winreg.QueryValueEx(clave, "InstallLocation")
+            if str(valor or "").strip():
+                candidatos.append(Path(str(valor).strip()))
+        except OSError:
+            pass
+    candidatos.append(_carpeta_app_anterior())
+    candidatos.append(Path(base).parent / APP_ANTERIOR)
+    vistos = set()
+    salida = []
+    try:
+        base_normal = Path(base).resolve()
+    except OSError:
+        base_normal = Path(base)
+    for ruta in candidatos:
+        try:
+            normal = ruta.resolve()
+        except OSError:
+            normal = ruta
+        clave = str(normal).lower()
+        if clave in vistos or normal == base_normal:
+            continue
+        vistos.add(clave)
+        salida.append(ruta)
+    return salida
+
+
+def _tiene_datos_anteriores(carpeta):
+    """True si la carpeta de SnaplyAI tiene datos que conservar."""
+    try:
+        if not carpeta.is_dir():
+            return False
+        if (carpeta / "datos").exists() or (carpeta / "copias").exists():
+            return True
+        for hijo in carpeta.iterdir():
+            if (hijo.name not in ARCHIVOS_APP_ANTERIOR
+                    and hijo.name != MARCADOR_ORIGEN):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _mapa_archivos(carpeta):
+    """Tamano y SHA256 de cada archivo de una carpeta."""
+    mapa = {}
+    carpeta = Path(carpeta)
+    if not carpeta.is_dir():
+        return mapa
+    for ruta in sorted(carpeta.rglob("*")):
+        if ruta.is_file():
+            relativa = ruta.relative_to(carpeta).as_posix()
+            mapa[relativa] = (ruta.stat().st_size, sha256_archivo(ruta))
+    return mapa
+
+
+def _copia_coincide(original, copia):
+    """True si la copia tiene los mismos archivos, tamano y SHA256."""
+    if original.is_dir():
+        return _mapa_archivos(original) == _mapa_archivos(copia)
+    return ((original.stat().st_size, sha256_archivo(original))
+            == (copia.stat().st_size, sha256_archivo(copia)))
+
+
+def _tiene_algo(ruta):
+    """True si la ruta existe y tiene contenido."""
+    try:
+        ruta = Path(ruta)
+        return ruta.exists() and (not ruta.is_dir() or any(ruta.iterdir()))
+    except OSError:
+        return True
+
+
+def _reescribir_rutas_json(carpeta, viejas, nueva):
+    """Cambia en los JSON las rutas guardadas de las carpetas viejas a la nueva."""
+    prefijos = [str(Path(vieja)).rstrip("\\/") for vieja in viejas]
+    nuevo = str(Path(nueva)).rstrip("\\/")
+
+    def cambiar(valor):
+        if isinstance(valor, dict):
+            return {clave: cambiar(dato) for clave, dato in valor.items()}
+        if isinstance(valor, list):
+            return [cambiar(dato) for dato in valor]
+        if isinstance(valor, str):
+            minuscula = valor.lower()
+            for viejo in prefijos:
+                prefijo = viejo.lower()
+                if minuscula == prefijo:
+                    return nuevo
+                if (minuscula.startswith(prefijo + "\\")
+                        or minuscula.startswith(prefijo + "/")):
+                    return nuevo + valor[len(viejo):]
+        return valor
+
+    for ruta in Path(carpeta).rglob("*.json"):
+        try:
+            datos = json.loads(ruta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        cambiado = cambiar(datos)
+        if cambiado != datos:
+            try:
+                ruta.write_text(
+                    json.dumps(cambiado, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+
+
+def migrar_datos_legado(base=None, candidatos=None):
+    """Copia los datos de SnaplyAI a la carpeta nueva y verifica la copia.
+
+    Devuelve un diccionario con estado, datos, copias, origen y mensaje. Si la
+    copia falla, no borra nada de la carpeta vieja y deja las rutas viejas para
+    que la app siga funcionando con ellas.
+    """
+    base = Path(base) if base is not None else BASE_DIR
+    destino_datos = base / "datos"
+    destino_copias = base / "copias"
+    resultado = {
+        "estado": "sin_datos", "datos": destino_datos,
+        "copias": destino_copias, "origen": None, "mensaje": "",
+    }
+    lista = (_carpetas_anteriores(base) if candidatos is None
+             else [Path(ruta) for ruta in candidatos])
+    origen = next((ruta for ruta in lista if _tiene_datos_anteriores(ruta)), None)
+    if origen is None:
+        return resultado
+    resultado["origen"] = origen
+    if _tiene_algo(destino_datos) or _tiene_algo(destino_copias):
+        resultado["estado"] = "existente"
+        return resultado
+    stage = base / ".migracion_lightseeai"
+    movidos = []
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        if stage.exists():
+            shutil.rmtree(stage)
+        stage.mkdir(parents=True)
+        elementos = [
+            hijo for hijo in sorted(origen.iterdir(), key=lambda p: p.name.lower())
+            if hijo.name not in ARCHIVOS_APP_ANTERIOR
+            and hijo.name != MARCADOR_ORIGEN
+        ]
+        if not elementos:
+            shutil.rmtree(stage, ignore_errors=True)
+            return resultado
+        for hijo in elementos:
+            destino_stage = stage / hijo.name
+            if hijo.is_dir():
+                shutil.copytree(hijo, destino_stage, copy_function=shutil.copy2)
+            else:
+                shutil.copy2(hijo, destino_stage)
+        for hijo in elementos:
+            if not _copia_coincide(hijo, stage / hijo.name):
+                raise OSError(f"the copy of {hijo.name} does not match the original")
+        for hijo in elementos:
+            destino = base / hijo.name
+            if destino.exists():
+                if destino.is_dir() and not any(destino.iterdir()):
+                    destino.rmdir()
+                else:
+                    raise OSError(f"the destination already exists: {destino}")
+            (stage / hijo.name).replace(destino)
+            movidos.append(destino)
+        if (base / "datos").is_dir():
+            _reescribir_rutas_json(base / "datos", [origen], base)
+        # Solo ahora, con la copia verificada y movida, se borran los datos viejos.
+        for hijo in elementos:
+            try:
+                if hijo.is_dir():
+                    shutil.rmtree(hijo)
+                else:
+                    hijo.unlink(missing_ok=True)
+            except OSError:
+                pass
+        try:
+            restos = list(origen.iterdir())
+        except OSError:
+            restos = [origen]
+        if not restos:
+            try:
+                origen.rmdir()
+            except OSError:
+                pass
+        try:
+            (base / MARCADOR_ORIGEN).unlink(missing_ok=True)
+        except OSError:
+            pass
+        shutil.rmtree(stage, ignore_errors=True)
+        resultado["estado"] = "migrado"
+        return resultado
+    except Exception as error:  # noqa: BLE001 - se conserva todo y se usa lo viejo
+        for destino in reversed(movidos):
+            try:
+                if destino.is_dir():
+                    shutil.rmtree(destino)
+                else:
+                    destino.unlink(missing_ok=True)
+            except OSError:
+                pass
+        shutil.rmtree(stage, ignore_errors=True)
+        datos_viejos = origen / "datos"
+        copias_viejas = origen / "copias"
+        resultado["estado"] = "error"
+        resultado["datos"] = (
+            datos_viejos if datos_viejos.is_dir() else destino_datos
+        )
+        resultado["copias"] = (
+            copias_viejas if copias_viejas.is_dir() else destino_copias
+        )
+        resultado["mensaje"] = (
+            "LightSeeAI could not copy your SnaplyAI data automatically.\n\n"
+            "Your settings, session and backups are safe. LightSeeAI will "
+            "keep using the old data folder:\n"
+            f"{resultado['datos']}\n\n"
+            "It will try again the next time you open the app. If the problem "
+            "continues, copy that folder to:\n"
+            f"{destino_datos}\n\n"
+            f"Details: {error}"
+        )
+        return resultado
+
+
+def _aplicar_migracion(resultado):
+    """Usa las rutas que devolvio la migracion (nuevas o viejas)."""
+    _fijar_rutas_datos(resultado["datos"], resultado["copias"])
+
+
+def _migracion_automatica():
+    """Migra al abrir la app; las pruebas llaman a la migracion a mano."""
+    return "unittest" not in sys.modules and "pytest" not in sys.modules
 
 
 def ruta_recurso(nombre):
@@ -2987,7 +1895,7 @@ def copias_automaticas():
 
 
 def comando_inicio():
-    """Comando para abrir SnaplyAI al iniciar Windows, en la bandeja."""
+    """Comando para abrir LightSeeAI al iniciar Windows, en la bandeja."""
     if getattr(sys, "frozen", False):
         return f'"{Path(sys.executable).resolve()}" --tray'
     return (
@@ -2997,7 +1905,7 @@ def comando_inicio():
 
 
 def inicio_con_windows():
-    """Devuelve True si SnaplyAI arranca con Windows."""
+    """Devuelve True si LightSeeAI arranca con Windows."""
     if winreg is None:
         return False
     try:
@@ -3009,7 +1917,7 @@ def inicio_con_windows():
 
 
 def poner_inicio_windows(activo):
-    """Activa o quita SnaplyAI del arranque de Windows. True si pudo."""
+    """Activa o quita LightSeeAI del arranque de Windows. True si pudo."""
     if winreg is None:
         return False
     try:
@@ -3021,10 +1929,39 @@ def poner_inicio_windows(activo):
                     clave, RUN_NOMBRE, 0, winreg.REG_SZ, comando_inicio()
                 )
             else:
-                try:
-                    winreg.DeleteValue(clave, RUN_NOMBRE)
-                except FileNotFoundError:
-                    pass
+                for nombre in (RUN_NOMBRE, RUN_NOMBRE_ANTERIOR):
+                    try:
+                        winreg.DeleteValue(clave, nombre)
+                    except OSError:
+                        pass
+    except OSError:
+        return False
+    return True
+
+
+def migrar_inicio_windows():
+    """Pasa la entrada de arranque de SnaplyAI al nombre nuevo."""
+    if winreg is None:
+        return False
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, RUN_CLAVE, 0,
+            winreg.KEY_READ | winreg.KEY_SET_VALUE,
+        ) as clave:
+            try:
+                viejo, _tipo = winreg.QueryValueEx(clave, RUN_NOMBRE_ANTERIOR)
+            except OSError:
+                viejo = None
+            try:
+                nuevo, _tipo = winreg.QueryValueEx(clave, RUN_NOMBRE)
+            except OSError:
+                nuevo = None
+            if viejo is not None or nuevo is not None:
+                winreg.SetValueEx(
+                    clave, RUN_NOMBRE, 0, winreg.REG_SZ, comando_inicio()
+                )
+            if viejo is not None:
+                winreg.DeleteValue(clave, RUN_NOMBRE_ANTERIOR)
     except OSError:
         return False
     return True
@@ -3038,6 +1975,7 @@ def pedir_bandeja(argumentos):
 class App:
     def __init__(self, raiz, fotos_iniciales=None):
         self.raiz = raiz
+        self._escala = escala_dpi(raiz)
         self._registrar_identidad()
         self.cliente = None
         self.cuenta = ""
@@ -3061,6 +1999,7 @@ class App:
         self._ventana_textos_fotos = None
         self._ventana_efectos = None
         self._panel_grande = None
+        self._histograma_actual = None
         self._foto_vista_grande = None
         self._botones_grande = None
         self._zoom_grande = False
@@ -3093,18 +2032,23 @@ class App:
         self.var_vigilar = tk.BooleanVar(value=False)
         self.var_auto = tk.BooleanVar(value=False)
         self.var_auto_hora = tk.StringVar(value="10")
+        self.var_auto_destino = tk.StringVar(value=DESTINOS_AUTO[0])
         self.var_auto_dias = {
             clave: tk.BooleanVar(value=False) for clave in DIAS_AUTO
         }
         self._auto_hecho = ""
+        self._auto_hechos = set()
+        self._auto_saltados = set()
         self._auto_aviso = ""
         self._auto_fallido = ""
+        self._auto_fallido_slot = ""
         self._motivo_auto = ""
         self._auto_intento = None
         self._auto_reintento = None
         self._auto_avisado = ""
         self._auto_conectando = False
         self._auto_conexion_espera = None
+        self._cola_auto_actual = []
         self._motivo_lote = ""
         self._id_auto = None
         self._id_copia = None
@@ -3113,6 +2057,12 @@ class App:
         self._copia_haciendo = False
         self._copia_pendiente = None
         self._cargando_ajustes = False
+        self._asistente_visto = False
+        self._ventana_asistente = None
+        self._asistente_paso = 0
+        self._asistente_en_revision = False
+        self.etiquetas_asistente_check = {}
+        self._asistente_datos = {}
         self.var_tray = tk.BooleanVar(value=False)
         self.var_inicio = tk.BooleanVar(value=bool(inicio_con_windows()))
         self._icono_tray = None
@@ -3232,9 +2182,17 @@ class App:
         self.detener = threading.Event()
         self._transporte_simple = False
 
-        raiz.title("SnaplyAI")
-        raiz.geometry("1200x990")
-        raiz.minsize(1150, 700)
+        raiz.title("LightSeeAI")
+        pantalla_ancho = raiz.winfo_screenwidth()
+        pantalla_alto = raiz.winfo_screenheight()
+        ancho, alto = tamano_con_escala(
+            1200, 990, self._escala, pantalla_ancho, pantalla_alto
+        )
+        raiz.geometry(f"{ancho}x{alto}")
+        ancho_min, alto_min = tamano_con_escala(
+            1150, 700, self._escala, pantalla_ancho, pantalla_alto
+        )
+        raiz.minsize(min(ancho_min, ancho), min(alto_min, alto))
         try:
             raiz.iconbitmap(default=str(ruta_icono()))
         except tk.TclError:
@@ -3263,6 +2221,10 @@ class App:
             raiz.after(900, self.conectar)
         raiz.after(2500, self._revisar_version)
         self._escuchar_mostrar()
+
+    def _px(self, valor):
+        """Pixeles de diseno pasados a la escala de la pantalla."""
+        return max(1, round(valor * self._escala))
 
     def _escuchar_mostrar(self):
         """Muestra la ventana cuando se abre otra copia de la app."""
@@ -3295,17 +2257,17 @@ class App:
                          borderwidth=0, focusthickness=0, padding=(12, 7))
         estilo.map(
             "TButton",
-            background=[("active", "#1d2450"), ("pressed", "#232b60"),
-                        ("disabled", "#131734")],
-            foreground=[("disabled", "#555d85")],
+            background=[("active", "#16324d"), ("pressed", "#1c4162"),
+                        ("disabled", "#0b1828")],
+            foreground=[("disabled", "#526f8a")],
         )
-        estilo.configure("Acento.TButton", background=ACENTO, foreground="#ffffff",
+        estilo.configure("Acento.TButton", background=ACENTO, foreground=ACENTO_TEXTO,
                          font=(FUENTE, 10, "bold"), padding=(18, 9))
         estilo.map(
             "Acento.TButton",
             background=[("active", ACENTO_CLARO), ("pressed", ACENTO_CLARO),
-                        ("disabled", "#3a1b2c")],
-            foreground=[("disabled", "#8b7484")],
+                        ("disabled", "#123847")],
+            foreground=[("disabled", "#557b8c")],
         )
         estilo.configure("TEntry", fieldbackground=TARJETA_ALT, foreground=TEXTO,
                          insertcolor=TEXTO, bordercolor=BORDE, lightcolor=TARJETA_ALT,
@@ -3323,21 +2285,21 @@ class App:
                          padding=4, arrowsize=10)
         estilo.map("Pausa.TSpinbox",
                    fieldbackground=[("disabled", TARJETA), ("readonly", TARJETA_ALT)],
-                   foreground=[("disabled", "#4f5863")],
-                   arrowcolor=[("disabled", "#3a424b")],
+                   foreground=[("disabled", "#4b6478")],
+                   arrowcolor=[("disabled", "#334c5f")],
                    bordercolor=[("focus", ACENTO)])
         estilo.configure("Acento.Horizontal.TProgressbar", background=CIAN,
-                         troughcolor="#0a0d1c", bordercolor="#0a0d1c",
+                         troughcolor="#060d18", bordercolor="#060d18",
                          borderwidth=0, thickness=6, lightcolor=CIAN,
                          darkcolor=CIAN)
 
-        estilo.configure("Vertical.TScrollbar", background="#2a3166", darkcolor=TARJETA,
-                         lightcolor=TARJETA, troughcolor="#0a0d1c",
-                         bordercolor="#0a0d1c", arrowcolor=TEXTO_SUAVE,
+        estilo.configure("Vertical.TScrollbar", background="#1d4563", darkcolor=TARJETA,
+                         lightcolor=TARJETA, troughcolor="#060d18",
+                         bordercolor="#060d18", arrowcolor=TEXTO_SUAVE,
                          arrowsize=10, width=9, gripcount=0, relief="flat")
         estilo.map("Vertical.TScrollbar",
                    background=[("active", CIAN), ("pressed", CIAN)],
-                   arrowcolor=[("active", "#07070f")])
+                   arrowcolor=[("active", FONDO)])
 
         estilo.configure("Fotos.Treeview", background=TARJETA_ALT,
                          fieldbackground=TARJETA_ALT, foreground=TEXTO,
@@ -3390,7 +2352,7 @@ class App:
     def _casilla(self, padre, texto, variable):
         return tk.Checkbutton(
             padre, text=texto, variable=variable, bg=TARJETA, fg=TEXTO,
-            activebackground=TARJETA, activeforeground=CIAN, selectcolor="#0b1020",
+            activebackground=TARJETA, activeforeground=CIAN, selectcolor="#081526",
             bd=0, highlightthickness=0, anchor="w", font=(FUENTE, 9), cursor="hand2",
         )
 
@@ -3398,7 +2360,7 @@ class App:
         return tk.Radiobutton(
             padre, text=texto, value=valor, variable=self.var_destino, bg=TARJETA,
             fg=TEXTO, activebackground=TARJETA, activeforeground=CIAN,
-            selectcolor="#0b1020", bd=0, highlightthickness=0, anchor="w",
+            selectcolor="#081526", bd=0, highlightthickness=0, anchor="w",
             font=(FUENTE, 9), cursor="hand2",
         )
 
@@ -3417,13 +2379,15 @@ class App:
         ventana = lienzo.create_window((0, 0), window=marco, anchor="nw")
 
         def ajustar(_evento=None):
-            ancho_actual = max(340, lienzo.winfo_width())
+            ancho_actual = max(self._px(340), lienzo.winfo_width())
             alto = max(marco.winfo_reqheight(), lienzo.winfo_height())
             lienzo.itemconfigure(ventana, width=ancho_actual, height=alto)
             lienzo.configure(scrollregion=(0, 0, ancho_actual, alto))
 
         lienzo.bind("<Configure>", ajustar)
         marco.bind("<Configure>", ajustar)
+        self.lienzo_izquierda = lienzo
+        self.marco_izquierda = marco
         return marco
 
     def _columna_vista(self, padre, ancho=0, padx=(0, 0)):
@@ -3452,7 +2416,7 @@ class App:
         ventana = lienzo.create_window((0, 0), window=marco, anchor="nw")
 
         def ajustar(_evento=None):
-            ancho_actual = max(340, lienzo.winfo_width())
+            ancho_actual = max(self._px(340), lienzo.winfo_width())
             alto = max(marco.winfo_reqheight(), lienzo.winfo_height())
             lienzo.itemconfigure(ventana, width=ancho_actual, height=alto)
             lienzo.configure(scrollregion=(0, 0, ancho_actual, alto))
@@ -3501,7 +2465,7 @@ class App:
         def crear():
             nuevo = tk.Menu(
                 area, tearoff=0, bg=TARJETA_ALT, fg=TEXTO, bd=0,
-                activebackground=ACENTO, activeforeground="#ffffff",
+                activebackground=ACENTO, activeforeground=ACENTO_TEXTO,
                 font=(FUENTE, 9),
             )
             for etiqueta, orden in (("Paste", "<<Paste>>"),
@@ -3550,21 +2514,25 @@ class App:
                 side="left", padx=(0, 14)
             )
         else:
-            tk.Label(cabecera, text="SnaplyAI", bg=FONDO, fg=TEXTO,
+            tk.Label(cabecera, text="LightSeeAI", bg=FONDO, fg=TEXTO,
                      font=(FUENTE, 17, "bold")).pack(side="left")
-        tk.Label(cabecera, text="Publish to Instagram", bg=FONDO, fg=TEXTO_SUAVE,
+        tk.Label(cabecera, text=LEMA, bg=FONDO, fg=TEXTO_SUAVE,
                  font=(FUENTE, 9)).pack(side="left")
         self.etiqueta_version = tk.Label(
             cabecera, text=f"v{VERSION}", bg=FONDO, fg=TEXTO_SUAVE,
             font=(FUENTE, 9),
         )
         self.etiqueta_version.pack(side="left", padx=(10, 0))
+        self.boton_asistente = ttk.Button(
+            cabecera, text="Setup guide", command=self.abrir_asistente,
+        )
+        self.boton_asistente.pack(side="left", padx=(14, 0))
         self.boton_actualizar = ttk.Button(
             cabecera, text="Update", style="Acento.TButton",
             command=self.instalar_actualizacion,
         )
         self.etiqueta_cuenta = tk.Label(
-            cabecera, text="Not connected", bg="#141b3a", fg=CIAN,
+            cabecera, text="Not connected", bg="#10263d", fg=CIAN,
             padx=12, pady=4, font=(FUENTE, 9),
         )
         self.etiqueta_cuenta.pack(side="right")
@@ -3630,7 +2598,7 @@ class App:
         cuerpo.pack(fill="both", expand=True)
 
         derecha_fija, derecha = self._columna_vista(
-            cuerpo, ancho=399, padx=(16, 0)
+            cuerpo, ancho=self._px(399), padx=(16, 0)
         )
 
         izquierda = self._columna(cuerpo)
@@ -3839,8 +2807,8 @@ class App:
 
         def boton_cabecera(padre, texto, comando, color):
             return tk.Button(
-                padre, text=texto, command=comando, bg="#10142a", fg=color,
-                activebackground="#1b2350", activeforeground=CIAN, bd=0,
+                padre, text=texto, command=comando, bg="#0f2035", fg=color,
+                activebackground="#17364f", activeforeground=CIAN, bd=0,
                 highlightthickness=0, font=(FUENTE, 8), cursor="hand2",
                 padx=8, pady=1,
             )
@@ -3930,7 +2898,7 @@ class App:
             opciones, from_=0.2, to=1.0, resolution=0.05,
             orient="horizontal", variable=self.var_opacidad, showvalue=0,
             length=120, width=12, sliderlength=18, sliderrelief="flat",
-            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
             highlightthickness=0, activebackground=ACENTO_CLARO,
             command=self._cambiar_opacidad,
         )
@@ -3968,7 +2936,7 @@ class App:
             fila_marco, from_=0, to=100, resolution=5, orient="horizontal",
             variable=self.var_borde_grosor, showvalue=0, length=80, width=12,
             sliderlength=18, sliderrelief="flat", bg=ACENTO_CLARO, fg=TEXTO,
-            troughcolor="#0a0d1c", bd=0, highlightthickness=0,
+            troughcolor="#060d18", bd=0, highlightthickness=0,
             activebackground=ACENTO_CLARO, command=self._cambiar_marco,
         )
         self.escala_marco.pack(side="left", padx=(8, 6))
@@ -4019,7 +2987,8 @@ class App:
         # --- Vista previa: la foto queda fija y los controles bajan ---
         _, vista = self._tarjeta(derecha_fija, "PREVIEW")
         self.caja_vista = tk.Frame(
-            vista, bg=TARJETA_ALT, width=VISTA_ANCHO, height=VISTA_ALTO,
+            vista, bg=TARJETA_ALT, width=self._px(VISTA_ANCHO),
+            height=self._px(VISTA_ALTO),
             highlightthickness=1, bd=0,
             highlightbackground=mezclar(CIAN, FONDO, 0.55),
         )
@@ -4040,7 +3009,8 @@ class App:
 
         self.etiqueta_vista = tk.Label(
             vista, text="No photo", bg=TARJETA, fg=TEXTO_SUAVE,
-            font=(FUENTE, 8), anchor="w", justify="left", wraplength=370,
+            font=(FUENTE, 8), anchor="w", justify="left",
+            wraplength=self._px(370),
         )
         self.etiqueta_vista.pack(fill="x", pady=(8, 0))
 
@@ -4088,7 +3058,7 @@ class App:
             fila_zoom, from_=1.0, to=3.0, resolution=0.05, orient="horizontal",
             variable=self.var_zoom, showvalue=0, length=210, width=12,
             sliderlength=18, sliderrelief="flat", bg=ACENTO_CLARO, fg=TEXTO,
-            troughcolor="#0a0d1c", bd=0, highlightthickness=0,
+            troughcolor="#060d18", bd=0, highlightthickness=0,
             activebackground=ACENTO_CLARO, command=self._cambiar_zoom,
         )
         self.escala_zoom.pack(side="left", padx=(8, 6))
@@ -4251,19 +3221,19 @@ class App:
 
         fila_auto = tk.Frame(accion, bg=TARJETA)
         fila_auto.pack(fill="x", pady=(10, 0))
-        casilla_auto = self._casilla(fila_auto, "Auto post", self.var_auto)
-        casilla_auto.configure(command=self._cambiar_auto)
-        casilla_auto.pack(side="left")
-        tk.Label(fila_auto, text="at", bg=TARJETA, fg=TEXTO_SUAVE,
-                 font=(FUENTE, 9)).pack(side="left", padx=(10, 0))
-        self.spin_auto_hora = ttk.Spinbox(
-            fila_auto, from_=0, to=23, width=3,
-            textvariable=self.var_auto_hora, style="Pausa.TSpinbox",
-            command=self._cambiar_auto,
+        self.casilla_auto = self._casilla(
+            fila_auto, "Auto post", self.var_auto
         )
-        self.spin_auto_hora.pack(side="left", padx=6)
-        tk.Label(fila_auto, text="h, \u00b159 min", bg=TARJETA, fg=TEXTO_SUAVE,
-                 font=(FUENTE, 8)).pack(side="left")
+        self.casilla_auto.configure(command=self._cambiar_auto)
+        self.casilla_auto.pack(side="left")
+        tk.Label(fila_auto, text="Times:", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 9)).pack(side="left", padx=(10, 0))
+        self.entrada_auto_horas = ttk.Entry(
+            fila_auto, width=15, textvariable=self.var_auto_hora,
+        )
+        self.entrada_auto_horas.pack(side="left", padx=6)
+        tk.Label(fila_auto, text="e.g. 9, 14:30, 20", bg=TARJETA,
+                 fg=TEXTO_SUAVE, font=(FUENTE, 8)).pack(side="left")
 
         fila_dias = tk.Frame(accion, bg=TARJETA)
         fila_dias.pack(fill="x", pady=(4, 0))
@@ -4274,12 +3244,46 @@ class App:
             casilla_dia.configure(command=self._cambiar_auto, padx=2)
             casilla_dia.pack(side="left", padx=(0, 4))
 
+        fila_destino_auto = tk.Frame(accion, bg=TARJETA)
+        fila_destino_auto.pack(fill="x", pady=(4, 0))
+        tk.Label(fila_destino_auto, text="Auto post to", bg=TARJETA,
+                 fg=TEXTO_SUAVE, font=(FUENTE, 9)).pack(side="left")
+        self.combo_auto_destino = ttk.Combobox(
+            fila_destino_auto, textvariable=self.var_auto_destino,
+            state="readonly", width=11, values=list(DESTINOS_AUTO),
+        )
+        self.combo_auto_destino.pack(side="left", padx=(8, 0))
+
         self.etiqueta_auto = tk.Label(
             accion, text="", bg=TARJETA, fg=TEXTO_SUAVE,
             font=(FUENTE, 8), anchor="w", justify="left", wraplength=380,
         )
         self.etiqueta_auto.pack(fill="x", pady=(2, 0))
+
+        tk.Label(accion, text="Auto post queue", bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8), anchor="w").pack(fill="x", pady=(6, 0))
+        self.lista_auto = tk.Listbox(
+            accion, height=COLA_AUTO_VISIBLE, bg=TARJETA_ALT, fg=TEXTO,
+            selectbackground=ACENTO, selectforeground=ACENTO_TEXTO,
+            highlightthickness=1, highlightbackground=BORDE,
+            bd=0, font=(FUENTE, 8), activestyle="none",
+            exportselection=False,
+        )
+        self.lista_auto.pack(fill="x", pady=(2, 0))
+        fila_saltar_auto = tk.Frame(accion, bg=TARJETA)
+        fila_saltar_auto.pack(fill="x", pady=(4, 0))
+        self.boton_saltar_auto = ttk.Button(
+            fila_saltar_auto, text="Skip selected send",
+            command=self._saltar_auto, state="disabled",
+        )
+        self.boton_saltar_auto.pack(side="left")
+        tk.Label(fila_saltar_auto, text="Select a send to skip it",
+                 bg=TARJETA, fg=TEXTO_SUAVE,
+                 font=(FUENTE, 8)).pack(side="left", padx=(8, 0))
         self.var_auto_hora.trace_add("write", lambda *_: self._cambiar_auto())
+        self.var_auto_destino.trace_add(
+            "write", lambda *_: self._cambiar_auto()
+        )
 
         self.boton_borrar = ttk.Button(
             accion, text="Delete last post", command=self.borrar_ultimo,
@@ -4337,13 +3341,61 @@ class App:
         return max(1, min(60, tope))
 
     # ------------------------------------------------------------ auto post
-    def _hora_auto(self):
-        return self._hora_de_caja(self.var_auto_hora)
+    @staticmethod
+    def _leer_horas_auto(texto):
+        """Horas del auto post: «9», «14:30», separadas por comas."""
+        horas = []
+        vistos = set()
+        for trozo in re.split(r"[,;\s]+", str(texto or "").strip()):
+            if not trozo:
+                continue
+            partes = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?", trozo)
+            if not partes:
+                continue
+            hora = int(partes.group(1))
+            minuto = partes.group(2)
+            if minuto is not None:
+                minuto = int(minuto)
+                if minuto > 59:
+                    continue
+            if hora > 23:
+                continue
+            clave = (hora, minuto)
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+            horas.append(clave)
+            if len(horas) >= 12:
+                break
+        if not horas:
+            return [(10, None)]
+        horas.sort(key=lambda h: (h[0], -1 if h[1] is None else h[1]))
+        return horas
 
     @staticmethod
-    def _minuto_auto(fecha):
-        """Minuto al azar de ese dia, siempre el mismo aunque reinicies."""
-        return random.Random("auto-" + str(fecha)).randrange(60)
+    def _texto_horas_auto(horas):
+        """Texto de las horas del auto post: «9, 14:30, 20»."""
+        partes = []
+        for hora, minuto in horas:
+            if minuto is None:
+                partes.append(str(hora))
+            else:
+                partes.append(f"{hora}:{minuto:02d}")
+        return ", ".join(partes)
+
+    def _horas_auto(self):
+        return self._leer_horas_auto(self.var_auto_hora.get())
+
+    def _hora_auto(self):
+        return self._horas_auto()[0][0]
+
+    @staticmethod
+    def _minuto_auto(fecha, indice=0):
+        """Minuto al azar de ese turno, siempre el mismo aunque reinicies."""
+        semilla = "auto-" + str(fecha)
+        if indice:
+            semilla += "-" + str(indice)
+        return random.Random(semilla).randrange(60)
 
     def _dias_auto(self):
         return [
@@ -4351,22 +3403,61 @@ class App:
             if self.var_auto_dias[clave].get()
         ]
 
+    def _destino_auto(self):
+        """Destino de los envios automaticos: feed o historia."""
+        return DESTINO_AUTO_CLAVE.get(self.var_auto_destino.get(), "feed")
+
+    def _momentos_auto(self, fecha):
+        """Todos los momentos del auto post de ese dia, en orden."""
+        momentos = []
+        for indice, (hora, minuto) in enumerate(self._horas_auto()):
+            if minuto is None:
+                minuto = self._minuto_auto(fecha.strftime("%Y-%m-%d"), indice)
+            momentos.append(datetime(
+                fecha.year, fecha.month, fecha.day, hora, minuto
+            ))
+        return sorted(set(momentos))
+
     def _momento_auto(self, fecha):
-        return datetime(
-            fecha.year, fecha.month, fecha.day, self._hora_auto(),
-            self._minuto_auto(fecha.strftime("%Y-%m-%d")),
+        return self._momentos_auto(fecha)[0]
+
+    @staticmethod
+    def _clave_slot(momento):
+        return momento.strftime("%Y-%m-%d %H:%M")
+
+    def _slot_hecho(self, momento):
+        """True si ese turno ya se publico o viene hecho de una version vieja."""
+        clave = self._clave_slot(momento)
+        if clave in self._auto_hechos:
+            return True
+        if self._auto_hecho == momento.strftime("%Y-%m-%d"):
+            momentos = self._momentos_auto(momento.date())
+            if momentos and momento == momentos[0]:
+                return True
+        return False
+
+    def _auto_resuelto(self, momento):
+        return (
+            self._slot_hecho(momento)
+            or self._clave_slot(momento) in self._auto_saltados
         )
+
+    def _slot_activo_auto(self, ahora=None):
+        """El ultimo turno de hoy ya llegado y sin hacer, o None."""
+        if not self.var_auto.get():
+            return None
+        ahora = ahora or _ahora()
+        if ahora.weekday() not in self._dias_auto():
+            return None
+        pasados = [
+            momento for momento in self._momentos_auto(ahora.date())
+            if momento <= ahora and not self._auto_resuelto(momento)
+        ]
+        return max(pasados) if pasados else None
 
     def _auto_pendiente_hoy(self, ahora=None):
         """True si el auto post de hoy ya llego a su hora y no se hizo."""
-        if not self.var_auto.get():
-            return False
-        ahora = ahora or _ahora()
-        if ahora.weekday() not in self._dias_auto():
-            return False
-        if self._auto_hecho == ahora.strftime("%Y-%m-%d"):
-            return False
-        return ahora >= self._momento_auto(ahora.date())
+        return self._slot_activo_auto(ahora) is not None
 
     def _proxima_auto(self, ahora=None):
         """El proximo dia y hora en que va a publicar, o None."""
@@ -4380,15 +3471,51 @@ class App:
             dia = ahora.date() + timedelta(days=salto)
             if dia.weekday() not in dias:
                 continue
-            if dia.strftime("%Y-%m-%d") == self._auto_hecho:
-                continue
-            momento = self._momento_auto(dia)
-            if momento > ahora:
-                return momento
+            for momento in self._momentos_auto(dia):
+                if momento > ahora and not self._auto_resuelto(momento):
+                    return momento
         return None
 
+    def _cola_auto(self, ahora=None, limite=COLA_AUTO_VISIBLE):
+        """Proximos envios del auto post: momento, destino y estado."""
+        if not self.var_auto.get() or not self._dias_auto():
+            return []
+        ahora = ahora or _ahora()
+        cola = []
+        activo = self._slot_activo_auto(ahora)
+        if activo is not None:
+            clave_activo = self._clave_slot(activo)
+            fallido = bool(self._auto_fallido) and (
+                not self._auto_fallido_slot
+                or self._auto_fallido_slot == clave_activo
+            )
+            cola.append({
+                "clave": clave_activo,
+                "momento": activo,
+                "estado": "failed" if fallido else "waiting",
+                "activo": True,
+            })
+        for salto in range(8):
+            dia = ahora.date() + timedelta(days=salto)
+            if dia.weekday() not in self._dias_auto():
+                continue
+            for momento in self._momentos_auto(dia):
+                if activo is not None and momento == activo:
+                    continue
+                if momento <= ahora or self._auto_resuelto(momento):
+                    continue
+                cola.append({
+                    "clave": self._clave_slot(momento),
+                    "momento": momento,
+                    "estado": "next" if not cola else "scheduled",
+                    "activo": False,
+                })
+                if len(cola) >= limite:
+                    return cola
+        return cola
+
     def _cambiar_auto(self, *_args):
-        """Guarda la casilla, los dias y la hora del auto post."""
+        """Guarda la casilla, los dias, las horas y el destino del auto post."""
         if self._cargando_ajustes:
             return
         self._actualizar_etiqueta_auto()
@@ -4399,9 +3526,10 @@ class App:
             return
         if not self.var_auto.get():
             self.etiqueta_auto.configure(
-                text="One photo from the watched folder, on the days you "
-                "pick."
+                text="One photo from the watched folder, at the times and "
+                "days you pick."
             )
+            self._actualizar_cola_auto()
             return
         if self._auto_pendiente_hoy():
             texto = "Auto post: waiting to post today"
@@ -4414,6 +3542,629 @@ class App:
                     "Next auto post: " + proxima.strftime("%a %d %b, %H:%M")
                 )
         self.etiqueta_auto.configure(text=texto)
+        self._actualizar_cola_auto()
+
+    def _texto_elemento_auto(self, elemento):
+        momento = elemento["momento"]
+        destino = "Story" if self._destino_auto() == "historia" else "Feed"
+        return (
+            f"{momento.strftime('%a %d %b, %H:%M')} - {destino} - "
+            f"{elemento['estado']}"
+        )
+
+    def _actualizar_cola_auto(self):
+        """Pinta la cola visible de proximos envios del auto post."""
+        if not hasattr(self, "lista_auto"):
+            return
+        try:
+            seleccion = None
+            elegidos = self.lista_auto.curselection()
+            if elegidos and elegidos[0] < len(self._cola_auto_actual):
+                seleccion = self._cola_auto_actual[elegidos[0]]["clave"]
+            self.lista_auto.delete(0, "end")
+            self._cola_auto_actual = []
+            if not self.var_auto.get():
+                self.lista_auto.insert("end", "Auto post is off.")
+            elif not self._dias_auto():
+                self.lista_auto.insert("end", "Choose at least one day.")
+            else:
+                self._cola_auto_actual = self._cola_auto()
+                for elemento in self._cola_auto_actual:
+                    self.lista_auto.insert(
+                        "end", self._texto_elemento_auto(elemento)
+                    )
+                if not self._cola_auto_actual:
+                    self.lista_auto.insert("end", "No upcoming auto posts.")
+            indice = 0
+            if seleccion is not None:
+                for posicion, elemento in enumerate(self._cola_auto_actual):
+                    if elemento["clave"] == seleccion:
+                        indice = posicion
+                        break
+            if self._cola_auto_actual:
+                self.lista_auto.selection_set(indice)
+                self.lista_auto.activate(indice)
+            libre = bool(self._cola_auto_actual) and not self.ocupado
+            self.boton_saltar_auto.configure(
+                state="normal" if libre else "disabled"
+            )
+        except tk.TclError:
+            pass
+
+    def _saltar_auto(self):
+        """Salta el envio elegido en la cola (o el proximo), sin publicarlo."""
+        if self.ocupado or not self._cola_auto_actual:
+            return
+        elegidos = self.lista_auto.curselection()
+        indice = elegidos[0] if elegidos else 0
+        if indice >= len(self._cola_auto_actual):
+            return
+        objetivo = self._cola_auto_actual[indice]
+        ahora = _ahora()
+        saltar = {objetivo["clave"]}
+        activo = self._slot_activo_auto(ahora)
+        if (activo is not None
+                and objetivo["clave"] == self._clave_slot(activo)):
+            # Al saltar el turno de ahora, los turnos vencidos anteriores
+            # de hoy tampoco se publican.
+            for momento in self._momentos_auto(ahora.date()):
+                if momento <= activo and not self._auto_resuelto(momento):
+                    saltar.add(self._clave_slot(momento))
+            if self._auto_fallido or self._auto_intento:
+                self._auto_fallido = ""
+                self._motivo_auto = ""
+                self._auto_fallido_slot = ""
+                self._auto_reintento = None
+                self._auto_avisado = ""
+                self._auto_intento = None
+                self._auto_aviso = ""
+                self._actualizar_barra_fallos()
+        self._auto_saltados.update(saltar)
+        self._auto_purgar()
+        self._guardar_ajustes()
+        self.escribir(
+            "Auto post skipped: "
+            + objetivo["momento"].strftime("%a %d %b, %H:%M") + "."
+        )
+        self._actualizar_etiqueta_auto()
+
+    def _auto_purgar(self):
+        """Guarda solo los turnos hechos y saltados mas recientes."""
+        self._auto_hechos = set(sorted(self._auto_hechos)[-80:])
+        self._auto_saltados = set(sorted(self._auto_saltados)[-80:])
+
+    # ------------------------------------------------------------- asistente
+    def _pasos_asistente(self):
+        """Los cuatro pasos del repaso de primera vez."""
+        return (
+            {
+                "clave": "cuenta",
+                "claves": ("cuenta",),
+                "titulo": "1. Connect your account",
+                "texto": "LightSeeAI posts to Instagram as you. Press «Connect» "
+                "in YOUR ACCOUNT. You can change the account later.",
+                "destino": "cuenta",
+            },
+            {
+                "clave": "carpeta",
+                "claves": ("carpeta",),
+                "titulo": "2. Choose your photo folder",
+                "texto": "LightSeeAI watches this folder and adds new photos by "
+                "itself. Press «Choose folder» in PHOTOS. You can still add "
+                "photos by hand.",
+                "destino": "carpeta",
+            },
+            {
+                "clave": "firma",
+                "claves": ("firma",),
+                "titulo": "3. Set border and signature",
+                "texto": "The white border makes the photo square. The "
+                "signature adds your name or logo to every photo. Both are "
+                "optional.",
+                "destino": "firma",
+            },
+            {
+                "clave": "auto",
+                "claves": ("horario", "avisos"),
+                "titulo": "4. Plan auto post and notices",
+                "texto": "Auto post publishes one photo at the times and days "
+                "you pick. Keep LightSeeAI in the tray or start it with Windows "
+                "so it can post and notify you when the window is closed.",
+                "destino": "auto",
+            },
+        )
+
+    def _hay_hora_auto_valida(self):
+        """True si el campo de horas tiene al menos una hora valida."""
+        texto = str(self.var_auto_hora.get() or "").strip()
+        if not texto:
+            return False
+        for trozo in re.split(r"[,;\s]+", texto):
+            partes = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?", trozo)
+            if not partes:
+                continue
+            if int(partes.group(1)) > 23:
+                continue
+            if partes.group(2) is not None and int(partes.group(2)) > 59:
+                continue
+            return True
+        return False
+
+    def _revisar_configuracion(self):
+        """Estado de cuenta, carpeta, firma, horario y notificaciones."""
+        datos = []
+
+        def agregar(clave, titulo, estado, texto):
+            datos.append({
+                "clave": clave, "titulo": titulo, "estado": estado,
+                "texto": texto,
+            })
+
+        if self.cliente is not None:
+            cuenta = str(self.cuenta or self.entrada_usuario.get()).strip()
+            agregar(
+                "cuenta", "Account", "ok",
+                f"Connected as @{cuenta}." if cuenta
+                else "Connected to Instagram.",
+            )
+        else:
+            agregar(
+                "cuenta", "Account", "falta",
+                "Connect your Instagram account (YOUR ACCOUNT).",
+            )
+        carpeta = str(self.var_carpeta.get() or "").strip()
+        if not carpeta:
+            agregar(
+                "carpeta", "Photos folder", "falta",
+                "Choose the folder with your photos (PHOTOS, Choose folder).",
+            )
+        elif not Path(carpeta).is_dir():
+            agregar(
+                "carpeta", "Photos folder", "falta",
+                "The photo folder is missing. Choose it again in PHOTOS.",
+            )
+        elif not self.var_vigilar.get():
+            agregar(
+                "carpeta", "Photos folder", "falta",
+                "Folder is set. Turn on «Watch folder for new photos» in "
+                "PHOTOS so new photos load by themselves.",
+            )
+        else:
+            corta = carpeta if len(carpeta) <= 52 else "..." + carpeta[-49:]
+            agregar("carpeta", "Photos folder", "ok", f"Folder: {corta}.")
+        if not self.var_firma.get():
+            agregar(
+                "firma", "Signature", "opcional",
+                "Signature is off. Turn it on in BORDER AND SIGNATURE if you "
+                "want your name or logo on the photo.",
+            )
+        else:
+            firma = self.entrada_firma.get().strip()
+            logo = self._logo_firma()
+            if not firma and not logo:
+                agregar(
+                    "firma", "Signature", "falta",
+                    "Signature is on but has no name or image. Write your "
+                    "name or turn it off in BORDER AND SIGNATURE.",
+                )
+            else:
+                partes = []
+                if firma:
+                    partes.append(f"«{firma}»")
+                if logo:
+                    partes.append("your image")
+                agregar(
+                    "firma", "Signature", "ok",
+                    "Signature on every photo: " + " and ".join(partes) + ".",
+                )
+        if not self.var_auto.get():
+            agregar(
+                "horario", "Auto post time", "opcional",
+                "Auto post is off. Turn it on in PUBLISH to post at the "
+                "times and days you pick.",
+            )
+        elif not self._dias_auto():
+            agregar(
+                "horario", "Auto post time", "falta",
+                "Auto post is on but has no day selected (PUBLISH).",
+            )
+        elif not self._hay_hora_auto_valida():
+            agregar(
+                "horario", "Auto post time", "falta",
+                "Times is empty or not valid. Write hours like 9, 14:30, 20 "
+                "(PUBLISH).",
+            )
+        else:
+            dias = ", ".join(DIAS_AUTO[i] for i in self._dias_auto())
+            horas = self._texto_horas_auto(self._horas_auto())
+            destino = "Story" if self._destino_auto() == "historia" else "Feed"
+            agregar(
+                "horario", "Auto post time", "ok",
+                f"Auto post: {horas} on {dias}, to {destino}.",
+            )
+        if self.var_tray.get() or self.var_inicio.get():
+            agregar(
+                "avisos", "Notifications", "ok",
+                "Notifications are on. Windows shows a notice when a post "
+                "ends or fails.",
+            )
+        else:
+            agregar(
+                "avisos", "Notifications", "falta",
+                "Turn on «Minimize to the tray» or «Start with Windows "
+                "(minimized to tray)» so auto post and notifications keep "
+                "working when the window is closed.",
+            )
+        return datos
+
+    def _asistente_visible(self):
+        if self._ventana_asistente is None:
+            return False
+        try:
+            return bool(self._ventana_asistente.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _abrir_asistente_primera_vez(self):
+        """Abre el asistente al arrancar si es la primera vez y hay ventana."""
+        if self._asistente_visto or self._ventana_asistente is not None:
+            return
+        try:
+            if self.raiz.state() == "withdrawn" or not self.raiz.winfo_viewable():
+                return
+        except tk.TclError:
+            return
+        self.abrir_asistente(0)
+
+    def abrir_asistente(self, paso=0):
+        """Abre el repaso de primera vez, o lo trae al frente si ya esta."""
+        if self._asistente_visible():
+            try:
+                self._ventana_asistente.deiconify()
+                self._ventana_asistente.lift()
+                self._ventana_asistente.focus_force()
+            except tk.TclError:
+                pass
+            self._asistente_mostrar_paso(paso)
+            return
+        ventana, marco = self._ventana_secundaria("First-time setup")
+        self._ventana_asistente = ventana
+        ventana.protocol("WM_DELETE_WINDOW", self.cerrar_asistente)
+        ventana.bind("<Escape>", lambda _e: self.cerrar_asistente())
+        contenido = tk.Frame(marco, bg=TARJETA)
+        contenido.grid(row=2, column=0, sticky="nsew")
+
+        self.marco_asistente_pasos = tk.Frame(contenido, bg=TARJETA)
+        self.etiqueta_asistente_paso = tk.Label(
+            self.marco_asistente_pasos, text="", bg=TARJETA, fg=CIAN,
+            font=(FUENTE, 8, "bold"), anchor="w",
+        )
+        self.etiqueta_asistente_paso.pack(fill="x")
+        self.etiqueta_asistente_titulo = tk.Label(
+            self.marco_asistente_pasos, text="", bg=TARJETA, fg=TEXTO,
+            font=(FUENTE, 12, "bold"), anchor="w",
+        )
+        self.etiqueta_asistente_titulo.pack(fill="x", pady=(2, 0))
+        self.etiqueta_asistente_texto = tk.Label(
+            self.marco_asistente_pasos, text="", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 9), anchor="w", justify="left",
+            wraplength=self._px(450),
+        )
+        self.etiqueta_asistente_texto.pack(fill="x", pady=(6, 0))
+        self.etiqueta_asistente_estado = tk.Label(
+            self.marco_asistente_pasos, text="", bg=TARJETA, fg=TEXTO_SUAVE,
+            font=(FUENTE, 9), anchor="w", justify="left",
+            wraplength=self._px(450),
+        )
+        self.etiqueta_asistente_estado.pack(fill="x", pady=(10, 0))
+        self.marco_asistente_acciones = tk.Frame(
+            self.marco_asistente_pasos, bg=TARJETA
+        )
+        self.marco_asistente_acciones.pack(fill="x", pady=(12, 0))
+
+        self.marco_asistente_revision = tk.Frame(contenido, bg=TARJETA)
+        tk.Label(
+            self.marco_asistente_revision, text="What is missing",
+            bg=TARJETA, fg=TEXTO, font=(FUENTE, 12, "bold"), anchor="w",
+        ).pack(fill="x", pady=(0, 8))
+        self.marco_asistente_revision_lista = tk.Frame(
+            self.marco_asistente_revision, bg=TARJETA
+        )
+        self.marco_asistente_revision_lista.pack(fill="both", expand=True)
+
+        pie = tk.Frame(contenido, bg=TARJETA)
+        pie.pack(side="bottom", fill="x", pady=(14, 0))
+        self.boton_asistente_check = ttk.Button(
+            pie, text="Check everything", command=self._asistente_check,
+            style="Acento.TButton",
+        )
+        self.boton_asistente_check.pack(side="left")
+        self.boton_asistente_volver = ttk.Button(
+            pie, text="Back to steps", command=self._asistente_volver,
+        )
+        self.boton_asistente_cerrar = ttk.Button(
+            pie, text="Close", command=self.cerrar_asistente
+        )
+        self.boton_asistente_cerrar.pack(side="right")
+        self.marco_asistente_nav = tk.Frame(pie, bg=TARJETA)
+        self.marco_asistente_nav.pack(side="right", padx=(0, 8))
+        self.boton_asistente_atras = ttk.Button(
+            self.marco_asistente_nav, text="Back",
+            command=self._asistente_atras,
+        )
+        self.boton_asistente_atras.pack(side="left")
+        self.boton_asistente_siguiente = ttk.Button(
+            self.marco_asistente_nav, text="Next",
+            command=self._asistente_siguiente,
+        )
+        self.boton_asistente_siguiente.pack(side="left", padx=(8, 0))
+        self._asistente_mostrar_paso(paso)
+        try:
+            ventana.lift()
+            ventana.focus_set()
+        except tk.TclError:
+            pass
+
+    def cerrar_asistente(self, marcar=True):
+        """Cierra el asistente y anota que ya se vio."""
+        ventana = self._ventana_asistente
+        self._ventana_asistente = None
+        self._asistente_en_revision = False
+        if ventana is not None:
+            try:
+                ventana.destroy()
+            except tk.TclError:
+                pass
+        if marcar and not self._asistente_visto:
+            self._asistente_visto = True
+            self._guardar_ajustes()
+
+    def _asistente_atras(self):
+        if self._asistente_paso > 0:
+            self._asistente_mostrar_paso(self._asistente_paso - 1)
+
+    def _asistente_volver(self):
+        self._asistente_mostrar_paso(self._asistente_paso)
+
+    def _asistente_siguiente(self):
+        if self._asistente_paso >= len(self._pasos_asistente()) - 1:
+            self.cerrar_asistente()
+            return
+        self._asistente_mostrar_paso(self._asistente_paso + 1)
+
+    def _asistente_crear_acciones(self, indice):
+        marco = self.marco_asistente_acciones
+        for hijo in marco.winfo_children():
+            hijo.destroy()
+        self.boton_asistente_accion = None
+
+        def casilla(texto, variable, comando):
+            control = self._casilla(marco, texto, variable)
+            control.configure(command=comando)
+            control.pack(anchor="w", pady=(0, 2))
+            return control
+
+        def boton(texto, destino):
+            self.boton_asistente_accion = ttk.Button(
+                marco, text=texto,
+                command=lambda: self._asistente_ir(destino),
+            )
+            self.boton_asistente_accion.pack(anchor="w", pady=(8, 0))
+
+        if indice == 0:
+            boton("Go to account", "cuenta")
+        elif indice == 1:
+            casilla(
+                "Watch folder for new photos", self.var_vigilar,
+                self._asistente_cambio,
+            )
+            carpeta = str(self.var_carpeta.get() or "").strip()
+            texto = ("Change folder…" if carpeta and Path(carpeta).is_dir()
+                     else "Choose folder…")
+            boton(texto, "carpeta")
+        elif indice == 2:
+            casilla(
+                "White border: makes the photo square", self.var_borde,
+                self._asistente_cambio,
+            )
+            casilla(
+                "Signature on every photo", self.var_firma,
+                self._asistente_cambio,
+            )
+            boton("Edit signature", "firma")
+        else:
+            casilla(
+                "Minimize to the tray", self.var_tray,
+                self._asistente_cambiar_tray,
+            )
+            casilla(
+                "Start with Windows (minimized to tray)", self.var_inicio,
+                self._asistente_cambiar_inicio,
+            )
+            boton("Open auto post", "auto")
+
+    def _asistente_mostrar_paso(self, indice):
+        if not self._asistente_visible():
+            return
+        pasos = self._pasos_asistente()
+        indice = max(0, min(len(pasos) - 1, int(indice)))
+        self._asistente_paso = indice
+        self._asistente_en_revision = False
+        self.marco_asistente_revision.pack_forget()
+        self.boton_asistente_volver.pack_forget()
+        self.marco_asistente_pasos.pack(fill="both", expand=True)
+        if not self.boton_asistente_check.winfo_manager():
+            self.boton_asistente_check.pack(side="left")
+        if not self.marco_asistente_nav.winfo_manager():
+            self.marco_asistente_nav.pack(side="right", padx=(0, 8))
+        paso = pasos[indice]
+        self.etiqueta_asistente_paso.configure(
+            text=f"Step {indice + 1} of {len(pasos)}"
+        )
+        self.etiqueta_asistente_titulo.configure(text=paso["titulo"])
+        self.etiqueta_asistente_texto.configure(text=paso["texto"])
+        self._asistente_crear_acciones(indice)
+        self.boton_asistente_atras.configure(
+            state="normal" if indice > 0 else "disabled"
+        )
+        self.boton_asistente_siguiente.configure(
+            text="Finish" if indice == len(pasos) - 1 else "Next"
+        )
+        self._asistente_actualizar_panel()
+        self._centrar_asistente()
+
+    def _asistente_actualizar_panel(self):
+        if not self._asistente_visible() or self._asistente_en_revision:
+            return
+        pasos = self._pasos_asistente()
+        if self._asistente_paso >= len(pasos):
+            return
+        datos = {d["clave"]: d for d in self._revisar_configuracion()}
+        self._asistente_datos = datos
+        paso = pasos[self._asistente_paso]
+        prefijos = {"ok": "Ready", "falta": "To do", "opcional": "Optional"}
+        lineas = []
+        estados = []
+        for clave in paso["claves"]:
+            item = datos[clave]
+            lineas.append(f"{prefijos[item['estado']]}: {item['texto']}")
+            estados.append(item["estado"])
+        if "falta" in estados:
+            color = COLOR_FALLO
+        elif all(estado == "ok" for estado in estados):
+            color = EXITO
+        else:
+            color = TEXTO_SUAVE
+        self.etiqueta_asistente_estado.configure(
+            text="\n".join(lineas), fg=color
+        )
+
+    def _asistente_cambio(self):
+        self._guardar_ajustes()
+        self._asistente_actualizar_panel()
+
+    def _asistente_cambiar_tray(self):
+        self._cambiar_tray()
+        self._asistente_actualizar_panel()
+
+    def _asistente_cambiar_inicio(self):
+        self._cambiar_inicio()
+        self._asistente_actualizar_panel()
+
+    def _asistente_check(self):
+        """Muestra el repaso: que esta listo, que falta y que es opcional."""
+        if not self._asistente_visible():
+            return
+        self._asistente_en_revision = True
+        self.marco_asistente_pasos.pack_forget()
+        self.boton_asistente_check.pack_forget()
+        self.marco_asistente_nav.pack_forget()
+        if not self.boton_asistente_volver.winfo_manager():
+            self.boton_asistente_volver.pack(side="left")
+        lista = self.marco_asistente_revision_lista
+        for hijo in lista.winfo_children():
+            hijo.destroy()
+        datos = self._revisar_configuracion()
+        faltan = [d for d in datos if d["estado"] == "falta"]
+        if faltan:
+            resumen = (
+                "Still to do: 1 item." if len(faltan) == 1
+                else f"Still to do: {len(faltan)} items."
+            )
+        else:
+            resumen = "All set. Nothing is missing."
+        self.etiqueta_asistente_resumen = tk.Label(
+            lista, text=resumen, bg=TARJETA,
+            fg=COLOR_FALLO if faltan else EXITO,
+            font=(FUENTE, 10, "bold"), anchor="w", justify="left",
+            wraplength=self._px(450),
+        )
+        self.etiqueta_asistente_resumen.pack(fill="x", pady=(0, 8))
+        prefijos = {"ok": "OK", "falta": "TO DO", "opcional": "OPTIONAL"}
+        colores = {
+            "ok": EXITO, "falta": COLOR_FALLO, "opcional": TEXTO_SUAVE,
+        }
+        self.etiquetas_asistente_check = {}
+        for item in datos:
+            etiqueta = tk.Label(
+                lista,
+                text=f"{prefijos[item['estado']]} — {item['titulo']}: "
+                f"{item['texto']}",
+                bg=TARJETA, fg=colores[item["estado"]], font=(FUENTE, 9),
+                anchor="w", justify="left", wraplength=self._px(450),
+            )
+            etiqueta.pack(fill="x", pady=(0, 6))
+            self.etiquetas_asistente_check[item["clave"]] = etiqueta
+        self.marco_asistente_revision.pack(fill="both", expand=True)
+        self._centrar_asistente()
+
+    def _asistente_ir(self, destino):
+        """Cierra el asistente y lleva a la parte de la ventana que toca."""
+        self.cerrar_asistente()
+        try:
+            self.raiz.deiconify()
+            self.raiz.lift()
+            self.raiz.attributes("-topmost", True)
+            self.raiz.update_idletasks()
+            self.raiz.attributes("-topmost", False)
+        except tk.TclError:
+            pass
+        if destino == "cuenta":
+            self._cambiar_cuenta()
+            self.entrada_usuario.focus_set()
+        elif destino == "carpeta":
+            self.elegir_carpeta()
+        elif destino == "firma":
+            self._desplazar_columna(
+                self.lienzo_izquierda, self.marco_izquierda,
+                self.entrada_firma, margen=160,
+            )
+            self.entrada_firma.focus_set()
+        elif destino == "auto":
+            self._desplazar_columna(
+                self.lienzo_derecha, self.marco_derecha,
+                self.casilla_auto, margen=200,
+            )
+            self.entrada_auto_horas.focus_set()
+
+    @staticmethod
+    def _y_en_marco(widget, marco):
+        y = 0
+        actual = widget
+        while actual is not None and actual is not marco:
+            y += actual.winfo_y()
+            actual = actual.master
+        return y
+
+    def _desplazar_columna(self, lienzo, marco, widget, margen=80):
+        try:
+            total = max(1, marco.winfo_reqheight())
+            y = max(0, self._y_en_marco(widget, marco) - margen)
+            lienzo.yview_moveto(min(1.0, y / total))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _centrar_asistente(self):
+        ventana = self._ventana_asistente
+        if ventana is None:
+            return
+        try:
+            ventana.update_idletasks()
+            ancho = ventana.winfo_reqwidth()
+            alto = ventana.winfo_reqheight()
+            x = self.raiz.winfo_rootx() + max(
+                0, (self.raiz.winfo_width() - ancho) // 2
+            )
+            y = self.raiz.winfo_rooty() + max(
+                0, (self.raiz.winfo_height() - alto) // 3
+            )
+            x = min(max(0, x), max(0, self.raiz.winfo_screenwidth() - ancho))
+            y = min(max(0, y), max(
+                0, self.raiz.winfo_screenheight() - alto - 40
+            ))
+            ventana.geometry(f"+{x}+{y}")
+        except tk.TclError:
+            pass
 
     def _revisar_auto(self):
         """Cada medio minuto mira si toca publicar solo."""
@@ -4432,9 +4183,11 @@ class App:
         if self._ventana_revision is not None:
             return
         ahora = ahora or _ahora()
-        if not self._auto_pendiente_hoy(ahora):
+        activo = self._slot_activo_auto(ahora)
+        if activo is None:
             return
         fecha = ahora.strftime("%Y-%m-%d")
+        clave_slot = self._clave_slot(activo)
         if self.cliente is None:
             self._auto_recuperar_sesion(ahora)
             return
@@ -4459,7 +4212,7 @@ class App:
                 "Auto post: there is no new photo in the watched folder.",
             )
             return
-        self._auto_intento = (fecha, ruta)
+        self._auto_intento = (fecha, ruta, clave_slot)
         self._auto_publicar(ruta)
 
     def _auto_recuperar_sesion(self, ahora):
@@ -4541,12 +4294,13 @@ class App:
     def _auto_publicar(self, ruta):
         """Publica la foto sin pasar por la ventana de revision."""
         texto = self._texto_auto(ruta)
-        destino = self.var_destino.get()
+        destino = self._destino_auto()
         borde = self.var_borde.get()
         firma = self.entrada_firma.get().strip() if self.var_firma.get() else ""
         self.escribir(f"Auto post: {Path(ruta).name}")
         self.estado("Auto post: publishing...", "#555")
         self._auto_fallido = ""
+        self._auto_fallido_slot = ""
         self._motivo_auto = ""
         self._auto_reintento = None
         self._actualizar_barra_fallos()
@@ -4563,12 +4317,12 @@ class App:
             self._detener_tray()
 
     def _cambiar_inicio(self):
-        """Pone o quita SnaplyAI del arranque de Windows."""
+        """Pone o quita LightSeeAI del arranque de Windows."""
         activo = self.var_inicio.get()
         if not poner_inicio_windows(activo):
             self.var_inicio.set(not activo)
             self.escribir(
-                "SnaplyAI could not change the Windows startup option."
+                "LightSeeAI could not change the Windows startup option."
             )
             self.estado(
                 "The Windows startup option could not be changed.", "#a33"
@@ -4576,14 +4330,14 @@ class App:
             return
         if activo:
             self.escribir(
-                "SnaplyAI will start with Windows, minimized to the tray."
+                "LightSeeAI will start with Windows, minimized to the tray."
             )
             self.estado(
-                "SnaplyAI will start with Windows in the tray.", "#2a7"
+                "LightSeeAI will start with Windows in the tray.", "#2a7"
             )
         else:
-            self.escribir("SnaplyAI will not start with Windows.")
-            self.estado("SnaplyAI will not start with Windows.", "#2a7")
+            self.escribir("LightSeeAI will not start with Windows.")
+            self.estado("LightSeeAI will not start with Windows.", "#2a7")
 
     def _imagen_tray(self):
         """El icono de la app para la bandeja, en cuadrado y transparente."""
@@ -4607,7 +4361,7 @@ class App:
             return
         menu = pystray.Menu(
             pystray.MenuItem(
-                "Open SnaplyAI",
+                "Open LightSeeAI",
                 lambda *_: self.cola.put(("tray", "abrir")),
                 default=True,
             ),
@@ -4616,7 +4370,7 @@ class App:
             ),
         )
         self._icono_tray = pystray.Icon(
-            "SnaplyAI", imagen, f"SnaplyAI {VERSION}", menu
+            "LightSeeAI", imagen, f"LightSeeAI {VERSION}", menu
         )
         self._icono_tray.run_detached()
 
@@ -4642,12 +4396,12 @@ class App:
         self._guardar_ajustes()
         self.raiz.withdraw()
         self.escribir(
-            "SnaplyAI keeps running in the tray, next to the clock. "
+            "LightSeeAI keeps running in the tray, next to the clock. "
             "Open it from the icon or close it from its menu."
         )
         try:
             self._icono_tray.notify(
-                "Still running here. Auto post keeps working.", "SnaplyAI"
+                "Still running here. Auto post keeps working.", "LightSeeAI"
             )
         except Exception:  # noqa: BLE001 - el aviso es opcional
             pass
@@ -4847,6 +4601,10 @@ class App:
         except (OSError, ValueError):
             return
         self._cargando_ajustes = True
+        # Un archivo viejo no trae la marca: no es un usuario nuevo.
+        self._asistente_visto = bool(
+            ajustes.get("asistente_visto", True)
+        )
         self.estilo_defecto = str(ajustes.get("estilo_defecto", "") or "")
         favoritos = ajustes.get("preset_favoritos")
         self.preset_favoritos = (
@@ -4937,25 +4695,55 @@ class App:
             except tk.TclError:
                 pass
         self.var_auto.set(bool(ajustes.get("auto_post", False)))
-        try:
-            hora = int(ajustes.get("auto_hora", 10))
-        except (TypeError, ValueError):
-            hora = 10
-        self.var_auto_hora.set(str(max(0, min(23, hora))))
+        auto_horas = ajustes.get("auto_horas")
+        if isinstance(auto_horas, str) and auto_horas.strip():
+            self.var_auto_hora.set(
+                self._texto_horas_auto(self._leer_horas_auto(auto_horas))
+            )
+        else:
+            try:
+                hora = int(ajustes.get("auto_hora", 10))
+            except (TypeError, ValueError):
+                hora = 10
+            self.var_auto_hora.set(str(max(0, min(23, hora))))
         dias = ajustes.get("auto_dias", [])
         if not isinstance(dias, list):
             dias = []
         elegidos = {int(d) for d in dias if isinstance(d, (int, float))}
         for indice, clave in enumerate(DIAS_AUTO):
             self.var_auto_dias[clave].set(indice in elegidos)
+        auto_destino = str(ajustes.get("auto_destino") or "")
+        if auto_destino not in DESTINO_AUTO_CLAVE.values():
+            auto_destino = (
+                "historia" if str(ajustes.get("destino")) == "historia"
+                else "feed"
+            )
+        self.var_auto_destino.set(
+            "Story" if auto_destino == "historia" else "Feed post"
+        )
+        hechos = ajustes.get("auto_hechos", [])
+        self._auto_hechos = (
+            {str(clave) for clave in hechos if isinstance(clave, str)}
+            if isinstance(hechos, list) else set()
+        )
+        saltados = ajustes.get("auto_saltados", [])
+        self._auto_saltados = (
+            {str(clave) for clave in saltados if isinstance(clave, str)}
+            if isinstance(saltados, list) else set()
+        )
+        self._auto_purgar()
         self._auto_hecho = str(ajustes.get("auto_hecho", ""))
         self._copia_auto = str(ajustes.get("copia_auto", "") or "")
         self._carpeta_copia_extra = str(ajustes.get("copia_extra", "") or "")
         self.var_tray.set(bool(ajustes.get("tray", False)))
         self._auto_fallido = str(ajustes.get("auto_fallido", "") or "")
+        self._auto_fallido_slot = str(
+            ajustes.get("auto_fallido_slot", "") or ""
+        )
         self._motivo_auto = str(ajustes.get("motivo_auto", "") or "")
         if self._auto_fallido and not Path(self._auto_fallido).is_file():
             self._auto_fallido = ""
+            self._auto_fallido_slot = ""
             self._motivo_auto = ""
         self._auto_avisado = self._auto_fallido
         color = str(ajustes.get("borde_color", "#ffffff") or "#ffffff")
@@ -5057,6 +4845,8 @@ class App:
             self._avisar("log", "The password file could not be written.")
 
     def _guardar_ajustes(self):
+        if getattr(self, "_cargando_ajustes", False):
+            return
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         ajustes = {
             "borde_blanco": self.var_borde.get(),
@@ -5093,16 +4883,22 @@ class App:
             "carpeta": self.var_carpeta.get(),
             "auto_post": self.var_auto.get(),
             "auto_hora": self._hora_auto(),
+            "auto_horas": self._texto_horas_auto(self._horas_auto()),
+            "auto_destino": self._destino_auto(),
             "auto_dias": [
                 indice for indice, clave in enumerate(DIAS_AUTO)
                 if self.var_auto_dias[clave].get()
             ],
             "auto_hecho": self._auto_hecho,
+            "auto_hechos": sorted(self._auto_hechos),
+            "auto_saltados": sorted(self._auto_saltados),
             "auto_fallido": self._auto_fallido,
+            "auto_fallido_slot": self._auto_fallido_slot,
             "copia_auto": self._copia_auto,
             "copia_extra": self._carpeta_copia_extra,
             "motivo_auto": self._motivo_auto,
             "tray": self.var_tray.get(),
+            "asistente_visto": self._asistente_visto,
             "ventana": self._ventana_actual(),
             "maximizada": self.raiz.state() == "zoomed"
             if self.raiz.winfo_exists() else False,
@@ -5182,13 +4978,13 @@ class App:
         if pystray is None:
             return "cerrar"
         ventana = tk.Toplevel(self.raiz)
-        ventana.title("Close SnaplyAI")
+        ventana.title("Close LightSeeAI")
         ventana.configure(bg=FONDO)
         ventana.transient(self.raiz)
         ventana.resizable(False, False)
         marco = tk.Frame(ventana, bg=TARJETA, padx=20, pady=16)
         marco.pack(padx=14, pady=14)
-        tk.Label(marco, text="Close SnaplyAI?", bg=TARJETA, fg=TEXTO,
+        tk.Label(marco, text="Close LightSeeAI?", bg=TARJETA, fg=TEXTO,
                  font=(FUENTE, 12, "bold")).pack(anchor="w")
         tk.Label(
             marco,
@@ -5854,7 +5650,7 @@ class App:
         if not sin_aviso:
             self.escribir("Camera info removed from the text.")
 
-    # --------------------------------------------------------------- SnaplyAI
+    # --------------------------------------------------------------- LightSeeAI
     def foto_caption(self):
         """La foto elegida en la lista, o la primera, o ""."""
         if not self.fotos:
@@ -5863,7 +5659,7 @@ class App:
         return self.fotos[seleccion[0]] if seleccion else self.fotos[0]
 
     def abrir_caption(self):
-        """Ventana de SnaplyAI: los textos y los ajustes del motor."""
+        """Ventana de LightSeeAI: los textos y los ajustes del motor."""
         self._leer_ia()
         import caption_window
 
@@ -5947,7 +5743,7 @@ class App:
         motor_ajustes = self._leer_ia()
         if motor_ajustes is None:
             messagebox.showerror(
-                "SnaplyAI",
+                "LightSeeAI",
                 "The caption engine did not start. The folder «captionai» is "
                 "missing or broken.",
             )
@@ -5964,7 +5760,7 @@ class App:
         self.etiqueta_ia_lote.configure(text="Writing. Keep the app open.")
         self.estado(f"AI text: 0 of {len(fotos)}.", "#555")
         self.escribir(
-            f"SnaplyAI: writing the text of {len(fotos)} photo(s), one by one."
+            f"LightSeeAI: writing the text of {len(fotos)} photo(s), one by one."
         )
 
         def trabajo():
@@ -5988,7 +5784,7 @@ class App:
                 except Exception as error:  # noqa: BLE001 - se apunta en el registro
                     texto = ""
                     self.cola.put((
-                        "log", f"SnaplyAI: {Path(ruta).name}: {error}",
+                        "log", f"LightSeeAI: {Path(ruta).name}: {error}",
                     ))
                 if texto:
                     self.textos_fotos[ruta] = texto
@@ -6020,7 +5816,7 @@ class App:
             self._auto_ia_cola.put(ruta)
         self._auto_texto_hilo_inicio()
         self.escribir(
-            f"SnaplyAI: writing the text of {len(pendientes)} photo(s) "
+            f"LightSeeAI: writing the text of {len(pendientes)} photo(s) "
             "in the background."
         )
         self.estado(f"AI text for {len(pendientes)} photo(s)...", "#555")
@@ -6065,13 +5861,13 @@ class App:
                 texto = texto[:MAX_TEXTO]
             except Exception as error:  # noqa: BLE001 - se apunta y sigue
                 texto = ""
-                self.cola.put(("log", f"SnaplyAI: {Path(ruta).name}: {error}"))
+                self.cola.put(("log", f"LightSeeAI: {Path(ruta).name}: {error}"))
             if texto:
                 self.textos_fotos[ruta] = texto
                 self.cola.put(("auto_texto", ruta))
             else:
                 self.cola.put(
-                    ("log", f"SnaplyAI: no text for {Path(ruta).name}.")
+                    ("log", f"LightSeeAI: no text for {Path(ruta).name}.")
                 )
             if self._auto_ia_cola.empty():
                 self.cola.put(("auto_fin", ""))
@@ -6097,6 +5893,8 @@ class App:
             conectado = self.cliente is not None
             self.boton_publicar.configure(state="normal" if conectado else "disabled")
         self._mostrar_posts()
+        if hasattr(self, "lista_auto"):
+            self._actualizar_cola_auto()
 
     def _en_hilo(self, funcion):
         threading.Thread(target=self._ejecutar, args=(funcion,), daemon=True).start()
@@ -6492,7 +6290,7 @@ class App:
             )
             messagebox.showerror(
                 "Update",
-                "SnaplyAI could not make a backup of the datos folder, so "
+                "LightSeeAI could not make a backup of the datos folder, so "
                 "the update was not installed.\n\n"
                 f"{error}",
                 parent=self.raiz,
@@ -6546,7 +6344,7 @@ class App:
         tk.Label(
             marco,
             text=(
-                "SnaplyAI saves a backup of the current datos folder before "
+                "LightSeeAI saves a backup of the current datos folder before "
                 "it restores. Backups contain your session: keep them "
                 "private."
             ),
@@ -6682,7 +6480,7 @@ class App:
         """Pide confirmacion y restaura el .zip elegido."""
         if not messagebox.askyesno(
             "Restore a backup",
-            f"Restore {Path(origen).name}?\n\nSnaplyAI first saves a backup "
+            f"Restore {Path(origen).name}?\n\nLightSeeAI first saves a backup "
             "of the current datos folder in copias. The restore replaces "
             "the saved user, the session, the hashtag list and the history "
             "of posted photos. Continue?",
@@ -6707,7 +6505,7 @@ class App:
             self.estado("Nothing was restored.", "#a33")
             messagebox.showerror(
                 "Restore a backup",
-                "SnaplyAI could not save a backup of the current datos "
+                "LightSeeAI could not save a backup of the current datos "
                 "folder, so nothing was restored.\n\n"
                 f"{error}",
                 parent=self.raiz,
@@ -6728,6 +6526,11 @@ class App:
                     raise zipfile.BadZipFile(f"damaged file: {roto}")
                 DATA_DIR.mkdir(parents=True, exist_ok=True)
                 copia.extractall(DATA_DIR, members=nombres)
+                # Una copia de SnaplyAI puede guardar rutas absolutas viejas.
+                base_actual = Path(DATA_DIR).parent
+                _reescribir_rutas_json(
+                    DATA_DIR, _carpetas_anteriores(base_actual), base_actual
+                )
         except (OSError, zipfile.BadZipFile) as error:
             self.escribir(f"The backup could not be opened: {error}")
             self.estado("The backup could not be opened.", "#a33")
@@ -6970,12 +6773,16 @@ class App:
             ruta = rutas[0] if rutas else ""
             repetido = bool(ruta) and self._auto_avisado == ruta
             self._auto_fallido = ruta
+            self._auto_fallido_slot = ""
+            if self._auto_intento and len(self._auto_intento) >= 3:
+                self._auto_fallido_slot = str(self._auto_intento[2])
             self._motivo_auto = motivo
             self._auto_reintento = _ahora() + timedelta(
                 minutes=AUTO_ESPERA_FALLO
             )
             if ruta:
                 self._auto_avisado = ruta
+            self._actualizar_etiqueta_auto()
         else:
             self._marcar_fallidas(rutas)
             self._motivo_lote = motivo
@@ -6995,12 +6802,12 @@ class App:
         self._sonar()
 
         def avisar():
-            if self._notificar_windows("SnaplyAI: post failed", texto):
+            if self._notificar_windows("LightSeeAI: post failed", texto):
                 return
             icono = self._icono_tray
             if icono is not None:
                 try:
-                    icono.notify(texto, "SnaplyAI: post failed")
+                    icono.notify(texto, "LightSeeAI: post failed")
                 except Exception:  # noqa: BLE001 - el aviso es opcional
                     pass
 
@@ -7024,9 +6831,18 @@ class App:
                     parent=self.raiz,
                 )
                 return
-            self._auto_intento = (
-                _ahora().strftime("%Y-%m-%d"), self._auto_fallido
-            )
+            ahora = _ahora()
+            clave = self._auto_fallido_slot
+            if not clave.startswith(ahora.strftime("%Y-%m-%d")):
+                activo = self._slot_activo_auto(ahora)
+                if activo is not None:
+                    clave = self._clave_slot(activo)
+                else:
+                    clave = self._clave_slot(
+                        self._momentos_auto(ahora.date())[0]
+                    )
+            fecha = clave.split(" ", 1)[0]
+            self._auto_intento = (fecha, self._auto_fallido, clave)
             self._auto_publicar(self._auto_fallido)
             return
         self.publicar(solo_fallidas=True)
@@ -7035,10 +6851,12 @@ class App:
         """Quita la marca roja de fallos de la ventana."""
         self._auto_fallido = ""
         self._motivo_auto = ""
+        self._auto_fallido_slot = ""
         self._auto_avisado = ""
         self._auto_intento = None
         self._auto_reintento = None
         self._limpiar_fallidas()
+        self._actualizar_etiqueta_auto()
 
     def _marcar_publicadas(self, rutas, codigo):
         """Saca las fotos publicadas de la lista y anota su código."""
@@ -7050,15 +6868,37 @@ class App:
             self.publicadas[self._clave_ruta(ruta)] = codigo
             self.fallidas.discard(self._clave_ruta(ruta))
             if self._auto_intento and ruta == self._auto_intento[1]:
-                # El auto post de hoy salio: el dia queda hecho.
-                self._auto_hecho = self._auto_intento[0]
+                # El turno del auto post salio: queda hecho.
+                intento = self._auto_intento
+                fecha_auto = intento[0]
+                clave_auto = intento[2] if len(intento) > 2 else ""
+                self._auto_hecho = fecha_auto
+                if clave_auto:
+                    try:
+                        momento = datetime.strptime(
+                            clave_auto, "%Y-%m-%d %H:%M"
+                        )
+                    except ValueError:
+                        momento = None
+                    if momento is not None:
+                        for turno in self._momentos_auto(momento.date()):
+                            if (turno < momento
+                                    and self._clave_slot(turno)
+                                    not in self._auto_hechos):
+                                self._auto_saltados.add(
+                                    self._clave_slot(turno)
+                                )
+                        self._auto_hechos.add(clave_auto)
+                        self._auto_purgar()
                 self._auto_intento = None
                 self._auto_reintento = None
+                self._auto_fallido_slot = ""
                 dia_auto = True
             if ruta == self._auto_fallido or dia_auto:
                 self._auto_fallido = ""
                 self._motivo_auto = ""
                 self._auto_avisado = ""
+                self._auto_fallido_slot = ""
             if ruta in self.fotos:
                 self.fotos.remove(ruta)
                 if self.lista.exists(ruta):
@@ -7901,9 +7741,9 @@ class App:
         ancho_caja = self.lienzo_vista.winfo_width()
         alto_caja = self.lienzo_vista.winfo_height()
         if ancho_caja <= 1:
-            ancho_caja = VISTA_ANCHO - 2
+            ancho_caja = self._px(VISTA_ANCHO) - 2
         if alto_caja <= 1:
-            alto_caja = (self._alto_vista_actual or VISTA_ALTO) - 2
+            alto_caja = (self._alto_vista_actual or self._px(VISTA_ALTO)) - 2
         izq = (ancho_caja - ancho_img) / 2.0
         arriba = (alto_caja - alto_img) / 2.0
         u = (evento.x - izq) / float(ancho_img)
@@ -8239,7 +8079,7 @@ class App:
             orient="horizontal", variable=self.var_intensidad_preset,
             showvalue=0, length=170, width=12, sliderlength=16,
             sliderrelief="flat", bg=ACENTO_CLARO, fg=TEXTO,
-            troughcolor="#0a0d1c", bd=0, highlightthickness=0,
+            troughcolor="#060d18", bd=0, highlightthickness=0,
             activebackground=ACENTO_CLARO,
             command=self._cambiar_intensidad_preset,
         )
@@ -8258,6 +8098,24 @@ class App:
         )
         etiqueta_intensidad.pack(side="left")
 
+        # --- Histograma: luz de la foto y aviso de luces y sombras cortadas ---
+        tk.Label(marco_panel, text="HISTOGRAM", bg=TARJETA, fg=CIAN,
+                 font=(FUENTE, 8, "bold"), anchor="w").pack(
+            fill="x", pady=(8, 0)
+        )
+        canvas_hist = tk.Canvas(
+            marco_panel, width=self._px(300), height=self._px(64),
+            bg="#060d18", highlightthickness=1, highlightbackground=BORDE,
+            bd=0,
+        )
+        canvas_hist.pack(fill="x", pady=(6, 0))
+        etiqueta_hist = tk.Label(
+            marco_panel, text="No photo", bg=TARJETA, fg=TEXTO_SUAVE,
+            anchor="w", justify="left", wraplength=self._px(320),
+            font=(FUENTE, 8),
+        )
+        etiqueta_hist.pack(fill="x", pady=(3, 0))
+
         fila_end = tk.Frame(marco_panel, bg=TARJETA)
         fila_end.pack(fill="x", pady=(8, 0))
         tk.Label(fila_end, text="Straighten", bg=TARJETA, fg=TEXTO_SUAVE,
@@ -8266,7 +8124,7 @@ class App:
             fila_end, from_=-15, to=15, resolution=1, orient="horizontal",
             variable=self.var_enderezar, showvalue=0, length=170,
             width=12, sliderlength=16, sliderrelief="flat",
-            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
             highlightthickness=0, activebackground=ACENTO_CLARO,
             command=lambda _v: self._cambiar_numero(
                 "enderezar", self.var_enderezar, etiqueta_enderezar,
@@ -8294,7 +8152,7 @@ class App:
             fila_persp, from_=-100, to=100, resolution=1, orient="horizontal",
             variable=self.var_perspectiva, showvalue=0, length=170,
             width=12, sliderlength=16, sliderrelief="flat",
-            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
             highlightthickness=0, activebackground=ACENTO_CLARO,
             command=lambda _v: self._cambiar_numero(
                 "perspectiva", self.var_perspectiva,
@@ -8358,7 +8216,7 @@ class App:
                 fila, from_=-100, to=100, resolution=1, orient="horizontal",
                 variable=self.var_ajustes[clave], showvalue=0, length=170,
                 width=12, sliderlength=16, sliderrelief="flat",
-                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
                 highlightthickness=0, activebackground=ACENTO_CLARO,
                 command=lambda _v, c=clave: self._cambiar_en_lista(
                     "ajustes", c, -100, 100
@@ -8387,6 +8245,14 @@ class App:
         ).pack(side="left", padx=(6, 0))
 
         etiquetas_efectos = {}
+        botones_colores = {}
+        colores_por_efecto = {
+            "fuga_luz": (("fuga_color", "Colour"),),
+            "split_toning": (("tono_sombras", "Shadows"),
+                             ("tono_luces", "Lights")),
+            "duotono": (("duo_negro", "Dark"), ("duo_claro", "Light")),
+            "color_pop": (("pop_color", "Keep"),),
+        }
         for clave, texto in (
             ("vineta", "Vignette"), ("grano", "Grain"),
             ("resplandor", "Glow"), ("fuga_luz", "Light leak"),
@@ -8404,7 +8270,7 @@ class App:
                 fila, from_=0, to=100, resolution=1, orient="horizontal",
                 variable=self.var_efectos[clave], showvalue=0, length=170,
                 width=12, sliderlength=16, sliderrelief="flat",
-                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
                 highlightthickness=0, activebackground=ACENTO_CLARO,
                 command=lambda _v, c=clave: self._cambiar_en_lista(
                     "efectos", c, 0, 100
@@ -8421,6 +8287,30 @@ class App:
                                 width=4, anchor="w", font=(FUENTE, 8))
             etiqueta.pack(side="left")
             etiquetas_efectos[clave] = etiqueta
+            if clave in colores_por_efecto:
+                fila_color = tk.Frame(marco_panel, bg=TARJETA)
+                fila_color.pack(fill="x", pady=(2, 0))
+                tk.Label(
+                    fila_color, text="", bg=TARJETA, width=16,
+                    font=(FUENTE, 8),
+                ).pack(side="left")
+                for clave_color, texto_color in colores_por_efecto[clave]:
+                    tk.Label(
+                        fila_color, text=texto_color, bg=TARJETA,
+                        fg=TEXTO_SUAVE, font=(FUENTE, 8),
+                    ).pack(side="left", padx=(6, 4))
+                    boton = tk.Button(
+                        fila_color, text="", width=4, height=1, padx=2,
+                        pady=2, font=(FUENTE, 8), bd=0, relief="flat",
+                        highlightthickness=1, highlightbackground=BORDE,
+                        highlightcolor=ACENTO, cursor="hand2", takefocus=0,
+                        bg=COLORES_EFECTO[clave_color],
+                        activebackground=COLORES_EFECTO[clave_color],
+                        command=lambda c=clave_color:
+                        self._elegir_color_efecto(c),
+                    )
+                    boton.pack(side="left", padx=(0, 10))
+                    botones_colores[clave_color] = boton
 
         # --- Colour mixer: tono, saturacion y luz de cada color ---
         tk.Label(marco_panel, text="COLOUR MIXER", bg=TARJETA, fg=CIAN,
@@ -8449,7 +8339,7 @@ class App:
                 fila, from_=-100, to=100, resolution=1, orient="horizontal",
                 variable=self.var_mezcla[campo], showvalue=0, length=170,
                 width=12, sliderlength=16, sliderrelief="flat",
-                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
                 highlightthickness=0, activebackground=ACENTO_CLARO,
                 command=lambda _v, c=campo: self._cambiar_mezclador(c),
             )
@@ -8493,7 +8383,7 @@ class App:
                 fila, from_=0, to=100, resolution=1, orient="horizontal",
                 variable=self.var_gradacion[fuerza], showvalue=0, length=118,
                 width=12, sliderlength=16, sliderrelief="flat",
-                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
                 highlightthickness=0, activebackground=ACENTO_CLARO,
                 command=lambda _v, f=fuerza: self._cambiar_gradacion(f),
             )
@@ -8526,7 +8416,7 @@ class App:
                 fila, from_=-100, to=100, resolution=1, orient="horizontal",
                 variable=self.var_bn[campo], showvalue=0, length=170,
                 width=12, sliderlength=16, sliderrelief="flat",
-                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
                 highlightthickness=0, activebackground=ACENTO_CLARO,
                 command=lambda _v, c=campo: self._cambiar_bn(c),
             )
@@ -8578,7 +8468,7 @@ class App:
                 resolution=1, orient="horizontal",
                 variable=self.var_punto_color[campo], showvalue=0, length=170,
                 width=12, sliderlength=16, sliderrelief="flat",
-                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+                bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
                 highlightthickness=0, activebackground=ACENTO_CLARO,
                 command=lambda _v, c=campo: self._cambiar_punto(c),
             )
@@ -8594,33 +8484,6 @@ class App:
             etiqueta.pack(side="left")
             etiquetas_punto[campo] = etiqueta
 
-        botones_colores = {}
-        for titulo, colores in (
-            ("Split tone", (("tono_sombras", "Shadows"),
-                            ("tono_luces", "Lights"))),
-            ("Duotone", (("duo_negro", "Dark"), ("duo_claro", "Light"))),
-            ("Color pop", (("pop_color", "Keep"),)),
-            ("Light leak", (("fuga_color", "Colour"),)),
-        ):
-            fila = tk.Frame(marco_panel, bg=TARJETA)
-            fila.pack(fill="x", pady=(6, 0))
-            tk.Label(fila, text=titulo, bg=TARJETA, fg=TEXTO_SUAVE,
-                     width=16, anchor="w", font=(FUENTE, 8)).pack(side="left")
-            for clave, texto in colores:
-                tk.Label(fila, text=texto, bg=TARJETA, fg=TEXTO_SUAVE,
-                         font=(FUENTE, 8)).pack(side="left", padx=(8, 4))
-                boton = tk.Button(
-                    fila, text="", width=4, height=1, padx=2, pady=2,
-                    font=(FUENTE, 8), bd=0, relief="flat",
-                    highlightthickness=1, highlightbackground=BORDE,
-                    highlightcolor=ACENTO, cursor="hand2", takefocus=0,
-                    bg=COLORES_EFECTO[clave],
-                    activebackground=COLORES_EFECTO[clave],
-                    command=lambda c=clave: self._elegir_color_efecto(c),
-                )
-                boton.pack(side="left")
-                botones_colores[clave] = boton
-
         fila_rect = tk.Frame(marco_panel, bg=TARJETA)
         fila_rect.pack(fill="x", pady=(10, 0))
         tk.Label(fila_rect, text="Local retouch", bg=TARJETA,
@@ -8633,7 +8496,7 @@ class App:
             fila_bokeh, from_=0, to=100, resolution=1, orient="horizontal",
             variable=self.var_bokeh, showvalue=0, length=170,
             width=12, sliderlength=16, sliderrelief="flat",
-            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
             highlightthickness=0, activebackground=ACENTO_CLARO,
             command=self._cambiar_retoque,
         )
@@ -8655,7 +8518,7 @@ class App:
             fila_piel, from_=0, to=100, resolution=1, orient="horizontal",
             variable=self.var_suavizar_piel, showvalue=0, length=170,
             width=12, sliderlength=16, sliderrelief="flat",
-            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
             highlightthickness=0, activebackground=ACENTO_CLARO,
             command=self._cambiar_retoque,
         )
@@ -8672,6 +8535,8 @@ class App:
 
         panel = {
             "frame": marco_panel,
+            "histograma": canvas_hist,
+            "etiqueta_histograma": etiqueta_hist,
             "combo_preset": combo_preset,
             "etiqueta_intensidad": etiqueta_intensidad,
             "etiquetas_ajustes": etiquetas_ajustes,
@@ -8691,7 +8556,118 @@ class App:
             },
         }
         self.paneles_efecto.append(panel)
+        canvas_hist.bind(
+            "<Configure>",
+            lambda _evento, p=panel: self._pintar_histograma(
+                p, getattr(self, "_histograma_actual", None)
+            ),
+        )
+        self._pintar_histograma(panel, getattr(self, "_histograma_actual", None))
         return panel
+
+    def _paneles_con_histograma(self, solo_visibles=True):
+        """Paneles de Adjust & effects que muestran el histograma."""
+        paneles = []
+        for panel in self._paneles_vivos():
+            if not panel.get("histograma"):
+                continue
+            if solo_visibles:
+                try:
+                    if not panel["frame"].winfo_ismapped():
+                        continue
+                except tk.TclError:
+                    continue
+            paneles.append(panel)
+        return paneles
+
+    def _pintar_histograma(self, panel, datos):
+        """Dibuja el histograma de luz y colores en un panel."""
+        canvas = panel.get("histograma")
+        etiqueta = panel.get("etiqueta_histograma")
+        if canvas is None or etiqueta is None:
+            return
+        try:
+            canvas.delete("hist")
+            if not datos:
+                etiqueta.configure(text="No photo", fg=TEXTO_SUAVE)
+                return
+            ancho = canvas.winfo_width()
+            if ancho <= 1:
+                ancho = self._px(300)
+            ancho = max(40, ancho - 2)
+            alto = max(20, int(float(canvas["height"])))
+
+            def curva(hist):
+                maximo = max(hist) or 1
+                puntos = []
+                for x in range(ancho):
+                    inicio = x * 256 // ancho
+                    fin = max(inicio + 1, (x + 1) * 256 // ancho)
+                    parte = hist[inicio:fin] or [0]
+                    valor = sum(parte) / len(parte)
+                    y = alto - 2 - (valor / maximo) ** 0.5 * (alto - 5)
+                    puntos.extend((x + 1, y))
+                return puntos
+
+            luz = curva(datos["luz"])
+            if len(luz) >= 4:
+                canvas.create_polygon(
+                    luz + [ancho, alto - 1, 1, alto - 1],
+                    fill="#1d4563", outline="", tags="hist",
+                )
+            for clave, color in (
+                ("rojo", "#ff5d6c"),
+                ("verde", "#3ddc97"),
+                ("azul", "#5b8cff"),
+            ):
+                linea = curva(datos[clave])
+                if len(linea) >= 4:
+                    canvas.create_line(
+                        *linea, fill=color, width=1, tags="hist"
+                    )
+            aviso = (
+                datos["luces"] >= HISTOGRAMA_AVISO
+                or datos["sombras"] >= HISTOGRAMA_AVISO
+            )
+            etiqueta.configure(
+                text=texto_histograma(datos["luces"], datos["sombras"]),
+                fg=AVISO if aviso else TEXTO_SUAVE,
+            )
+        except tk.TclError:
+            pass
+
+    def _pintar_histogramas(self, datos):
+        """Guarda el histograma actual y lo dibuja en los paneles visibles."""
+        self._histograma_actual = datos
+        for panel in self._paneles_con_histograma():
+            self._pintar_histograma(panel, datos)
+
+    def _calcular_histograma(self, ruta):
+        """Histograma de la foto editada, a 256 px y sin marco ni firma."""
+        parametros = self._parametros_foto(ruta)
+        estado = self._transformacion(ruta)
+        if self._mirando_antes and self._tiene_look(estado):
+            parametros = parametros_sin_edicion(parametros)
+        try:
+            base = self._foto_para_vista_pequena(ruta).copy()
+            base.thumbnail((256, 256), Image.Resampling.LANCZOS)
+            return datos_histograma(
+                ajustar_imagen(base, False, **parametros)
+            )
+        except (OSError, UnidentifiedImageError):
+            return None
+
+    def _actualizar_histograma(self, ruta=None, forzar=False):
+        """Calcula y dibuja el histograma de la foto de la vista previa."""
+        paneles = self._paneles_con_histograma(not forzar)
+        if not paneles:
+            return
+        if ruta is None:
+            ruta = self._ruta_en_vista()
+        datos = self._calcular_histograma(ruta) if ruta is not None else None
+        self._histograma_actual = datos
+        for panel in paneles:
+            self._pintar_histograma(panel, datos)
 
     def _paneles_vivos(self):
         """Paneles de Adjust & effects abiertos: el principal y el grande."""
@@ -8731,8 +8707,20 @@ class App:
         ancho_pantalla = ventana.winfo_screenwidth()
         alto_pantalla = ventana.winfo_screenheight()
         # La foto ocupa hasta 900 px de ancho y el alto que deje la pantalla.
-        ancho_foto = max(480, min(900, ancho_pantalla - 560))
-        alto_foto = max(320, min(880, alto_pantalla - 260))
+        ancho_foto = max(
+            round(480 * self._escala),
+            min(
+                round(900 * self._escala),
+                ancho_pantalla - round(560 * self._escala),
+            ),
+        )
+        alto_foto = max(
+            round(320 * self._escala),
+            min(
+                round(880 * self._escala),
+                alto_pantalla - round(260 * self._escala),
+            ),
+        )
         self._tam_foto_grande = (ancho_foto - 4, alto_foto - 4)
         self._tam_caja_grande = (ancho_foto - 2, alto_foto - 2)
         marco.configure(padx=18, pady=12)
@@ -8880,6 +8868,7 @@ class App:
         self._sincronizar_controles(self._ruta_en_vista())
         self._actualizar_botones_historial()
         self._mostrar_vista_grande()
+        self._actualizar_histograma(forzar=True)
         ventana.focus_set()
 
     def _cerrar_ventana_efectos(self):
@@ -9222,6 +9211,8 @@ class App:
             self.boton_efectos.configure(text="Adjust & effects ▸")
         self.raiz.update_idletasks()
         self._ajustar_derecha()
+        if self._panel_efectos_abierto:
+            self._actualizar_histograma(forzar=True)
 
     def _empezar_arrastre(self, evento=None):
         """Agarra la foto ampliada en el punto donde se aprieta el ratón."""
@@ -9606,7 +9597,7 @@ class App:
         los controles. Si la ventana es baja, la foto se hace más
         pequeña.
         """
-        alto = VISTA_ALTO_MAX
+        alto = self._px(VISTA_ALTO_MAX)
         caja = getattr(self, "caja_derecha", None)
         fija = getattr(self, "marco_vista_fija", None)
         caja_vista = getattr(self, "caja_vista", None)
@@ -9617,8 +9608,11 @@ class App:
             except tk.TclError:
                 return alto
             if total > 1:
-                libre = total - extra - VISTA_CONTROLES_MIN
-                alto = min(VISTA_ALTO_MAX, max(VISTA_ALTO_MIN, libre))
+                libre = total - extra - self._px(VISTA_CONTROLES_MIN)
+                alto = min(
+                    self._px(VISTA_ALTO_MAX),
+                    max(self._px(VISTA_ALTO_MIN), libre),
+                )
         return int(alto)
 
     def _al_redimensionar_vista(self, _evento=None):
@@ -9706,6 +9700,7 @@ class App:
             self._sincronizar_controles(None)
             self._actualizar_botones_historial()
             self._mostrar_vista_grande()
+            self._pintar_histogramas(None)
             return
         ruta = self.fotos[indice]
         self._mostrar_texto_foto(ruta)
@@ -9798,6 +9793,7 @@ class App:
                     + (f"  ·  {marcadas} marked" if marcadas > 1 else "")
                 )
             )
+            self._actualizar_histograma(ruta)
         except (OSError, UnidentifiedImageError) as error:
             self.lienzo_vista.configure(image="", text="Could not open")
             self.etiqueta_vista.configure(text="Could not open the photo")
@@ -9805,6 +9801,7 @@ class App:
             self._mensaje_vista_grande(
                 "Could not open", "Could not open the photo"
             )
+            self._pintar_histogramas(None)
 
     def abrir_textos(self):
         """Ventana con los textos guardados."""
@@ -9823,7 +9820,7 @@ class App:
 
         lista = tk.Listbox(
             marco, height=9, width=50, activestyle="none", bg=TARJETA_ALT,
-            fg=TEXTO, selectbackground=ACENTO, selectforeground="#ffffff",
+            fg=TEXTO, selectbackground=ACENTO, selectforeground=ACENTO_TEXTO,
             highlightthickness=0, bd=0, font=(FUENTE, 9), exportselection=False,
         )
         lista.grid(row=2, column=0, sticky="ew")
@@ -10147,7 +10144,7 @@ class App:
             fila_calidad, from_=50, to=100, resolution=1,
             orient="horizontal", variable=var_calidad, showvalue=0,
             length=190, width=12, sliderlength=16, sliderrelief="flat",
-            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#0a0d1c", bd=0,
+            bg=ACENTO_CLARO, fg=TEXTO, troughcolor="#060d18", bd=0,
             highlightthickness=0, activebackground=ACENTO_CLARO,
             command=cambiar_calidad,
         )
@@ -11096,7 +11093,7 @@ class App:
         if not self._version_nueva:
             return
         self.escribir(
-            f"SnaplyAI {self._version_nueva} is available: {self._url_version}"
+            f"LightSeeAI {self._version_nueva} is available: {self._url_version}"
         )
         try:
             self.etiqueta_version.configure(
@@ -11111,7 +11108,7 @@ class App:
             pass
 
     def instalar_actualizacion(self):
-        """Baja e instala la versión nueva de SnaplyAI de GitHub."""
+        """Baja e instala la versión nueva de LightSeeAI de GitHub."""
         version = self._version_nueva
         if not version or self._actualizando:
             return
@@ -11146,7 +11143,7 @@ class App:
             messagebox.showinfo(
                 "Update",
                 "The release does not publish the SHA256 of the installer, "
-                "so SnaplyAI did not download it.\n\n"
+                "so LightSeeAI did not download it.\n\n"
                 f"Download it from the release page:\n{self._url_version}",
                 parent=self.raiz,
             )
@@ -11159,8 +11156,8 @@ class App:
         tamano = f" ({megabytes} MB)" if megabytes else ""
         if not messagebox.askyesno(
             "Update",
-            f"Download SnaplyAI {version}{tamano} and install it?\n\n"
-            "SnaplyAI closes when the download ends, installs the new "
+            f"Download LightSeeAI {version}{tamano} and install it?\n\n"
+            "LightSeeAI closes when the download ends, installs the new "
             "version and opens again.",
             parent=self.raiz,
         ):
@@ -11169,8 +11166,8 @@ class App:
         self.boton_actualizar.configure(
             state="disabled", text="Downloading..."
         )
-        self.estado(f"Downloading SnaplyAI {version}...", "#555")
-        destino = Path(tempfile.gettempdir()) / f"SnaplyAI-Setup-{version}.exe"
+        self.estado(f"Downloading LightSeeAI {version}...", "#555")
+        destino = Path(tempfile.gettempdir()) / f"LightSeeAI-Setup-{version}.exe"
         threading.Thread(
             target=self._bajar_actualizacion,
             args=(
@@ -11185,7 +11182,7 @@ class App:
         try:
             with requests.get(
                 url, stream=True, timeout=30,
-                headers={"User-Agent": f"SnaplyAI/{VERSION}"},
+                headers={"User-Agent": f"LightSeeAI/{VERSION}"},
             ) as respuesta:
                 respuesta.raise_for_status()
                 total = int(respuesta.headers.get("Content-Length") or tamano or 0)
@@ -11230,7 +11227,7 @@ class App:
         clase, valor = dato
         if clase == "progreso":
             self.estado(
-                f"Downloading SnaplyAI {self._version_nueva}... {valor}%", "#555"
+                f"Downloading LightSeeAI {self._version_nueva}... {valor}%", "#555"
             )
             return
         self._actualizando = False
@@ -11267,7 +11264,7 @@ class App:
         messagebox.showerror(
             "Update",
             "The installer does not match the SHA256 hash published in the "
-            "release. SnaplyAI did not install it.\n\n"
+            "release. LightSeeAI did not install it.\n\n"
             f"{extra}Download it again from the release page:\n"
             f"{self._url_version}",
             parent=self.raiz,
@@ -11319,9 +11316,9 @@ class App:
             )
             return
         self.escribir(
-            f"SnaplyAI {self._version_nueva} downloaded. Installing it now."
+            f"LightSeeAI {self._version_nueva} downloaded. Installing it now."
         )
-        self.estado(f"Installing SnaplyAI {self._version_nueva}...", "#555")
+        self.estado(f"Installing LightSeeAI {self._version_nueva}...", "#555")
         self._saliendo = True
         self.raiz.after(150, self._cerrar)
 
@@ -11405,7 +11402,7 @@ class App:
             aviso = f"{hechos} of {total} photo(s) have a text."
             if fallidas:
                 aviso += f" {fallidas} failed."
-            self.escribir(f"SnaplyAI: {aviso}")
+            self.escribir(f"LightSeeAI: {aviso}")
             self.estado(aviso, "#2a7" if hechos else "#a33")
             if hechos and self.var_texto_ia.get():
                 ruta = self.foto_caption()
@@ -11426,7 +11423,7 @@ class App:
                     self._mostrar_texto_foto(dato, forzar=True)
         elif tipo == "auto_fin":
             self.escribir(
-                "SnaplyAI: the AI text of the new photos is ready."
+                "LightSeeAI: the AI text of the new photos is ready."
             )
         elif tipo == "auto_conexion":
             self._auto_avisar("conexion", str(dato))
@@ -11539,7 +11536,7 @@ class App:
             try:
                 winreg.SetValueEx(
                     clave, "DisplayName", 0, winreg.REG_EXPAND_SZ,
-                    "SnaplyAI",
+                    "LightSeeAI",
                 )
                 icono = icono_fijo()
                 if icono.exists():
@@ -11645,7 +11642,7 @@ def barra_titulo_oscuro(raiz):
 
 CANDADO = None
 EVENTO = None
-EVENTO_MOSTRAR = "Local\\SnaplyAI_mostrar"
+EVENTO_MOSTRAR = "Local\\LightSeeAI_mostrar"
 
 
 def tomar_turno():
@@ -11662,7 +11659,7 @@ def tomar_turno():
             ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p
         ]
         kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-        candado = kernel32.CreateMutexW(None, 1, "Local\\SnaplyAI")
+        candado = kernel32.CreateMutexW(None, 1, "Local\\LightSeeAI")
         error = ctypes.get_last_error()
     except (OSError, AttributeError):
         return True
@@ -11720,7 +11717,7 @@ def traer_al_frente():
         user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
         user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
         user32.BringWindowToTop.argtypes = [ctypes.c_void_p]
-        ventana = user32.FindWindowW(None, "SnaplyAI")
+        ventana = user32.FindWindowW(None, "LightSeeAI")
         if not ventana:
             return False
         user32.ShowWindow(ventana, 9)  # SW_RESTORE: la muestra y la sube
@@ -11744,6 +11741,7 @@ def entregar_a_la_abierta(rutas):
 
 
 def main():
+    activar_dpi()
     if tomar_turno() is False:
         iniciales = [
             argumento for argumento in sys.argv[1:]
@@ -11754,6 +11752,11 @@ def main():
         if not avisar_mostrar():
             traer_al_frente()
         return 0
+    resultado_migracion = None
+    if _migracion_automatica():
+        resultado_migracion = migrar_datos_legado()
+        _aplicar_migracion(resultado_migracion)
+        migrar_inicio_windows()
     raiz = None
     try:
         crear_evento_mostrar()
@@ -11772,14 +11775,23 @@ def main():
         ]
         app = App(raiz, iniciales)
         barra_titulo_oscuro(raiz)
+        if resultado_migracion and resultado_migracion.get("estado") == "error":
+            mensaje_migracion = resultado_migracion.get("mensaje", "")
+            raiz.after(
+                600, lambda: messagebox.showwarning(
+                    "LightSeeAI", mensaje_migracion, parent=raiz
+                )
+            )
+        if not app._asistente_visto:
+            raiz.after(900, app._abrir_asistente_primera_vez)
         if pedir_bandeja(sys.argv[1:]):
             raiz.after(300, app._a_tray)
         raiz.mainloop()
     except Exception as error:  # noqa: BLE001 - arranque: se apunta y se avisa
         ruta = registrar_error("inicio", error)
         _avisar_error(
-            "SnaplyAI",
-            "SnaplyAI could not start.\n\n"
+            "LightSeeAI",
+            "LightSeeAI could not start.\n\n"
             f"{error}\n\n"
             f"The details are in:\n{ruta or 'datos/error.log'}",
             raiz,

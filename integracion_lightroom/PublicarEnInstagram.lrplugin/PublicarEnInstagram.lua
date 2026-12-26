@@ -1,6 +1,6 @@
 -- PublicarInstagram.lua
 -- Acción de exportación de Lightroom Classic.
--- Cuando Lightroom termina de exportar, abre "SnaplyAI.exe"
+-- Cuando Lightroom termina de exportar, abre "LightSeeAI.exe"
 -- con las fotos ya cargadas.
 
 local LrDialogs = import 'LrDialogs'
@@ -13,7 +13,7 @@ local LrTasks = import 'LrTasks'
 local logger = LrLogger('PublicarEnInstagram')
 logger:enable('logfile')
 
-local NOMBRE_EXE = 'SnaplyAI.exe'
+local NOMBRE_EXE = 'LightSeeAI.exe'
 
 -- Limpia espacios, comillas y la marca de orden de bytes.
 local function limpiar(texto)
@@ -72,6 +72,13 @@ local function buscarExe()
     agregar('desktop')
     agregar('documents')
     agregar('downloads')
+    -- App instalada para el usuario actual.
+    local datosUsuario = os.getenv('LOCALAPPDATA')
+    if datosUsuario then
+        carpetas[#carpetas + 1] = LrPathUtils.child(
+            LrPathUtils.child(datosUsuario, 'Programs'), 'LightSeeAI'
+        )
+    end
 
     for _, carpeta in ipairs(carpetas) do
         local ruta = LrPathUtils.child(carpeta, NOMBRE_EXE)

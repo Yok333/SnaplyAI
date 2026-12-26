@@ -11,7 +11,7 @@ the certificate.
 
 | Option | Price | Notes |
 | --- | --- | --- |
-| Certum Open Source, in the cloud | about €49 a year | For open source projects, to a person. SnaplyAI is MIT and public, so it fits. Check their conditions. |
+| Certum Open Source, in the cloud | about €49 a year | For open source projects, to a person. LightSeeAI is MIT and public, so it fits. Check their conditions. |
 | Certum standard (OV), in the cloud | from €209 a year | Any project. |
 | SSL.com OV | $129 a year | Plus the place for the key: a YubiKey for $379, or cloud signing from about $180. |
 | DigiCert OV | from about $696 a year | Includes their cloud key. |
@@ -32,8 +32,8 @@ token or a cloud service comes with the certificate.
 4. Build the programs and sign them, in the folder where the `.exe` are:
 
    ```
-   signtool sign /a /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 SnaplyAI.exe
-   signtool sign /a /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "SnaplyAI Setup.exe"
+   signtool sign /a /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 LightSeeAI.exe
+   signtool sign /a /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "LightSeeAI Setup.exe"
    ```
 
 5. Check the signature: right click on the file, Properties, Digital

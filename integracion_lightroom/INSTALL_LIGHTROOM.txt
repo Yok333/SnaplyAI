@@ -1,5 +1,7 @@
 PLUGIN FOR LIGHTROOM CLASSIC
 ============================
+LightSeeAI — SHOOT · SIGN · SHARE
+
 
 With this plugin, Lightroom opens the app with the photos already loaded
 when the export finishes. One click on "Export" and the photos appear in
@@ -35,19 +37,19 @@ Info.lua is inside it.
 TELL LIGHTROOM WHERE THE APP IS
 -------------------------------
 You do not need to do anything the first time. If the plugin does not find
-the app, it shows a dialog to choose the file "SnaplyAI.exe".
+the app, it shows a dialog to choose the file "LightSeeAI.exe".
 When you choose it, the plugin opens the app and saves the path in
 "ruta_app.txt". Next time it does not ask again.
 
 If you cancel the dialog, the app does not open. You can type the path by
 hand in "ruta_app.txt", in one line. Example:
 
-    C:\Users\YourName\Desktop\SnaplyAI.exe
+    C:\Users\YourName\Desktop\LightSeeAI.exe
 
 If the saved path stops working (for example, if you move the .exe), the
-plugin looks for "SnaplyAI.exe" in the plugin folder, in its
-parent folder, on the Desktop and in Documents. If it does not find it, it
-shows the dialog again.
+plugin looks for "LightSeeAI.exe" in the plugin folder, in its
+parent folder, on the Desktop, in Documents, in Downloads and in the LightSeeAI
+program folder. If it does not find it, it shows the dialog again.
 
 
 USE IT

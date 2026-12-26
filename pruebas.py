@@ -1,4 +1,4 @@
-"""Pruebas fijas de SnaplyAI: efectos, ajustes, borradores viejos, estilos,
+"""Pruebas fijas de LightSeeAI: efectos, ajustes, borradores viejos, estilos,
 export, ventana de exportar, Deshacer, publicar, auto post, actualizacion y
 copias automaticas.
 
@@ -27,7 +27,7 @@ from unittest import mock
 import tkinter as tk
 from tkinter import ttk
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import publicar_instagram as pi  # noqa: E402
@@ -96,6 +96,15 @@ def bytes_de(imagen):
     return imagen.tobytes()
 
 
+def salidas_distintas(funcion, clave, valores=(30, 60, 100)):
+    """Cuantas fotos distintas da un ajuste o efecto en la foto de prueba."""
+    imagen = foto_prueba()
+    salidas = {bytes_de(imagen)}
+    for valor in valores:
+        salidas.add(bytes_de(funcion(imagen, {clave: valor})))
+    return len(salidas)
+
+
 class PruebaEfectos(unittest.TestCase):
     """Los 13 efectos creativos de la vista previa."""
 
@@ -156,6 +165,49 @@ class PruebaEfectos(unittest.TestCase):
         self.assertEqual(salida.mode, "RGB")
         self.assertNotEqual(bytes_de(salida), bytes_de(imagen))
 
+    def test_polvo_es_determinista_y_cambia_con_la_intensidad(self):
+        imagen = foto_prueba()
+        base = bytes_de(imagen)
+        suave = bytes_de(pi.aplicar_efectos(imagen, {"polvo": 40}))
+        fuerte = bytes_de(pi.aplicar_efectos(imagen, {"polvo": 100}))
+        self.assertNotEqual(suave, base)
+        self.assertNotEqual(fuerte, base)
+        self.assertNotEqual(fuerte, suave)
+        self.assertEqual(
+            bytes_de(pi.aplicar_efectos(imagen, {"polvo": 100})), fuerte
+        )
+
+    def test_polvo_cubre_poco_y_tiene_motas_claras_y_oscuras(self):
+        clara, oscura = pi._capas_polvo(240, 180, 1.0)
+        for capa in (clara, oscura):
+            self.assertEqual(capa.mode, "L")
+            self.assertEqual(capa.size, (240, 180))
+        total = 240 * 180
+        claro = list(clara.tobytes())
+        oscuro = list(oscura.tobytes())
+        self.assertTrue(any(valor > 0 for valor in claro))
+        self.assertTrue(any(valor > 0 for valor in oscuro))
+        self.assertLess(sum(1 for v in claro if v > 0), total * 0.15)
+        self.assertLess(sum(1 for v in oscuro if v > 0), total * 0.15)
+
+    def test_polvo_se_nota_en_una_foto(self):
+        imagen = Image.new("RGB", (432, 432), (128, 128, 128))
+        salida = pi.aplicar_efectos(imagen, {"polvo": 100})
+        distintos = sum(
+            a != b for a, b in zip(imagen.tobytes(), salida.tobytes())
+        )
+        self.assertGreater(distintos, len(imagen.tobytes()) * 0.05)
+
+    def test_efectos_debiles_se_notan(self):
+        imagen = foto_prueba()
+        for clave, minimo in (
+            ("aberracion", 1.5), ("split_toning", 2.0), ("tilt_shift", 2.0),
+        ):
+            with self.subTest(efecto=clave):
+                salida = pi.aplicar_efectos(imagen, {clave: 100})
+                cambio = ImageStat.Stat(ImageChops.difference(imagen, salida))
+                self.assertGreater(sum(cambio.mean) / 3.0, minimo)
+
     def test_colores_de_efecto(self):
         self.assertEqual(set(pi.COLORES_EFECTO), set(pi.TITULOS_COLOR_EFECTO))
         self.assertEqual(pi.COLORES_EFECTO["tono_sombras"], pi.TONO_SOMBRAS_DEFECTO)
@@ -203,6 +255,45 @@ class PruebaAjustes(unittest.TestCase):
                     self.assertEqual(bytes_de(salida), base)
                 else:
                     self.assertNotEqual(bytes_de(salida), base)
+
+    def test_ruido_color_se_nota_en_todo_el_rango(self):
+        self.assertEqual(salidas_distintas(pi.aplicar_ajustes, "ruido_color"), 4)
+        imagen = foto_prueba()
+        salida = pi.aplicar_ajustes(imagen, {"ruido_color": 100})
+        y0, cb0, cr0 = imagen.convert("YCbCr").split()
+        y1, cb1, cr1 = salida.convert("YCbCr").split()
+        luz = sum(ImageStat.Stat(ImageChops.difference(y0, y1)).mean)
+        color = sum(ImageStat.Stat(ImageChops.difference(cb0, cb1)).mean)
+        color += sum(ImageStat.Stat(ImageChops.difference(cr0, cr1)).mean)
+        self.assertLess(luz, color)
+
+    def test_ruido_se_nota_en_todo_el_rango(self):
+        self.assertEqual(salidas_distintas(pi.aplicar_ajustes, "ruido"), 4)
+
+    def test_blancos_se_nota_en_todo_el_rango(self):
+        self.assertEqual(salidas_distintas(pi.aplicar_ajustes, "blancos"), 4)
+        self.assertGreater(pi._curva_tono(180, blancos=100) - 180, 40)
+        self.assertLess(abs(pi._curva_tono(40, blancos=100) - 40), 5)
+        self.assertGreater(180 - pi._curva_tono(180, blancos=-100), 40)
+
+    def test_ajustes_debiles_se_notan(self):
+        imagen = foto_prueba()
+        casos = (
+            ("nitidez", 100), ("nitidez", -100),
+            ("textura", 100), ("textura", -100),
+            ("mascara_enfoque", 100), ("claridad", -100),
+            ("negros", 100), ("negros", -100),
+        )
+        for clave, valor in casos:
+            with self.subTest(ajuste=clave, valor=valor):
+                salida = pi.aplicar_ajustes(imagen, {clave: valor})
+                cambio = ImageStat.Stat(ImageChops.difference(imagen, salida))
+                self.assertGreater(sum(cambio.mean) / 3.0, 1.0)
+        for clave in ("nitidez", "textura", "negros"):
+            with self.subTest(ajuste=clave, niveles=(30, 60, 100)):
+                self.assertEqual(
+                    salidas_distintas(pi.aplicar_ajustes, clave), 4
+                )
 
     def test_valores_fuera_de_rango(self):
         imagen = foto_prueba()
@@ -260,6 +351,13 @@ class PruebaPresets(unittest.TestCase):
             self.assertTrue(
                 any(d["grupo"] == grupo for d in pi.PRESETS.values())
             )
+
+    def test_vintage_slide_sin_polvo(self):
+        efectos = pi.PRESETS["Vintage Slide"]["efectos"]
+        self.assertNotIn("polvo", efectos)
+        self.assertGreater(efectos.get("resplandor", 0), 0)
+        self.assertGreater(efectos.get("grano", 0), 0)
+        self.assertGreater(efectos.get("vineta", 0), 0)
 
     def test_preset_valido_y_valores_seguros(self):
         self.assertEqual(pi.preset_valido("Warm Glow"), "Warm Glow")
@@ -1197,7 +1295,7 @@ class PruebaEstilos(unittest.TestCase):
                                               "efectos": {"grano": 15}}),
             "marco": pi.normalizar_marco({
                 "fondo": "Photo colour", "polaroid": True,
-                "firma_activa": True, "firma": "SnaplyAI",
+                "firma_activa": True, "firma": "LightSeeAI",
                 "firma_opacidad": 0.85,
             }),
         }
@@ -1211,7 +1309,7 @@ class PruebaExportar(unittest.TestCase):
     """Nombres y calidad de los JPG de «Export JPG…»."""
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="snaply_pruebas_"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="lightsee_pruebas_"))
         self.salida = self.tmp / "salida"
         self.salida.mkdir()
 
@@ -1344,7 +1442,7 @@ class BaseConApp(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._tmp = Path(tempfile.mkdtemp(prefix="snaply_app_"))
+        cls._tmp = Path(tempfile.mkdtemp(prefix="lightsee_app_"))
         cls._datos = cls._tmp / "datos"
         cls._datos.mkdir()
         cls._guardado = {
@@ -1408,6 +1506,7 @@ class BaseConApp(unittest.TestCase):
         self._cancelar_timers()
         for ventana in self._ventanas():
             ventana.destroy()
+        app._ventana_asistente = None
         if getattr(app, "ocupado", False):
             app._poner_ocupado(False)
         if app.lista.get_children():
@@ -2823,20 +2922,29 @@ class BaseConFalsos(BaseConApp):
         app._copia_haciendo = False
         app._copia_pendiente = None
         app._id_copia = None
+        app._ventana_asistente = None
+        app._asistente_visto = False
+        app._asistente_en_revision = False
+        app.var_tray.set(False)
         app.var_inicio.set(False)
         app.var_auto.set(False)
         app.var_auto_hora.set("10")
+        app.var_auto_destino.set("Feed post")
         for clave in pi.DIAS_AUTO:
             app.var_auto_dias[clave].set(False)
         app._auto_hecho = ""
+        app._auto_hechos = set()
+        app._auto_saltados = set()
         app._auto_aviso = ""
         app._auto_fallido = ""
+        app._auto_fallido_slot = ""
         app._motivo_auto = ""
         app._auto_intento = None
         app._auto_reintento = None
         app._auto_avisado = ""
         app._auto_conectando = False
         app._auto_conexion_espera = None
+        app._cola_auto_actual = []
         app.publicadas = {}
         app.huellas = set()
         app._cache_huellas = {}
@@ -3305,6 +3413,192 @@ class PruebaAutoPost(BaseConFalsos):
         texto = str(app.etiqueta_auto.cget("text"))
         self.assertTrue(texto.startswith("Next auto post: "), texto)
 
+    def test_varias_horas_publica_en_cada_turno(self):
+        app = self.app
+        app.var_auto_hora.set("9, 14:30, 20")
+        momentos = app._momentos_auto(self.reloj.date())
+        self.assertEqual(len(momentos), 3)
+        self.assertEqual([m.hour for m in momentos], [9, 14, 20])
+        self.assertEqual(momentos[1].minute, 30)
+        self.poner_foto("foto1.jpg")
+        self.intentar(momentos[0])
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+        self.poner_foto("foto2.jpg")
+        self.intentar(momentos[1] - timedelta(minutes=1))
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.intentar(momentos[1])
+        self.assertEqual(len(self.cliente.subidas), 2)
+        self.poner_foto("foto3.jpg")
+        self.intentar(momentos[2] + timedelta(seconds=1))
+        self.assertEqual(len(self.cliente.subidas), 3)
+        guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(guardado.get("auto_horas"), "9, 14:30, 20")
+        self.assertEqual(len(guardado.get("auto_hechos", [])), 3)
+
+    def test_turnos_vencidos_solo_publica_el_ultimo(self):
+        app = self.app
+        app.var_auto_hora.set("9, 14:30, 20")
+        momentos = app._momentos_auto(self.reloj.date())
+        self.poner_foto("foto1.jpg")
+        self.intentar(momentos[2] + timedelta(hours=1))
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.intentar(self.reloj + timedelta(minutes=1))
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.poner_foto("foto2.jpg")
+        self.intentar(self.reloj + timedelta(minutes=2))
+        self.assertEqual(len(self.cliente.subidas), 1)
+        claves = [app._clave_slot(m) for m in momentos]
+        self.assertIn(claves[2], app._auto_hechos)
+        self.assertNotIn(claves[0], app._auto_hechos)
+        self.assertIn(claves[0], app._auto_saltados)
+        self.assertIn(claves[1], app._auto_saltados)
+
+    def test_cola_auto_visible_y_destino(self):
+        app = self.app
+        app.var_auto_hora.set("9, 14:30")
+        self.reloj = datetime(2026, 12, 24, 8, 0)
+        app._actualizar_etiqueta_auto()
+        self.assertEqual(app.lista_auto.size(), pi.COLA_AUTO_VISIBLE)
+        primera = app.lista_auto.get(0)
+        self.assertIn("Feed", primera)
+        self.assertIn("next", primera)
+        self.assertIn("14:30", app.lista_auto.get(1))
+        self.assertIn("scheduled", app.lista_auto.get(1))
+        self.assertEqual(str(app.boton_saltar_auto.cget("state")), "normal")
+        app.var_auto_destino.set("Story")
+        self.assertIn("Story", app.lista_auto.get(0))
+        guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(guardado.get("auto_destino"), "historia")
+        self.poner_foto("foto1.jpg")
+        self.intentar(app._momentos_auto(self.reloj.date())[0])
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertEqual(len(self.cliente.historias), 1)
+        app.var_auto.set(False)
+        app._actualizar_etiqueta_auto()
+        self.assertEqual(app.lista_auto.get(0), "Auto post is off.")
+        self.assertEqual(str(app.boton_saltar_auto.cget("state")), "disabled")
+        self.assertEqual(app._cola_auto(), [])
+
+    def test_saltar_un_envio_futuro(self):
+        app = self.app
+        app.var_auto_hora.set("9, 14:30")
+        self.reloj = datetime(2026, 12, 24, 8, 0)
+        app._actualizar_etiqueta_auto()
+        app.lista_auto.selection_clear(0, "end")
+        app.lista_auto.selection_set(0)
+        app._saltar_auto()
+        self.assertEqual(self.cliente.subidas, [])
+        self.assertIn("Auto post skipped:", app.registro.get("1.0", "end"))
+        self.assertIn("14:30", app.lista_auto.get(0))
+        claves = [
+            app._clave_slot(m) for m in app._momentos_auto(self.reloj.date())
+        ]
+        self.assertIn(claves[0], app._auto_saltados)
+        self.poner_foto("foto1.jpg")
+        self.intentar(self.reloj + timedelta(minutes=5))
+        self.assertEqual(self.cliente.subidas, [])
+        self.intentar(app._momentos_auto(self.reloj.date())[1])
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+
+    def test_saltar_el_envio_de_ahora_avanza_al_siguiente(self):
+        app = self.app
+        app.var_auto_hora.set("9, 14:30")
+        momentos = app._momentos_auto(self.reloj.date())
+        self.reloj = momentos[0] + timedelta(minutes=1)
+        app._actualizar_etiqueta_auto()
+        self.assertIn("waiting", app.lista_auto.get(0))
+        app._saltar_auto()
+        self.assertIn("14:30", app.lista_auto.get(0))
+        self.assertNotIn("waiting", app.lista_auto.get(0))
+        self.poner_foto("foto1.jpg")
+        self.intentar(self.reloj)
+        self.assertEqual(self.cliente.subidas, [])
+        self.intentar(momentos[1])
+        self.assertEqual(len(self.cliente.subidas), 1)
+
+    def test_saltar_el_envio_fallido_quita_el_aviso(self):
+        app = self.app
+        app.var_auto_hora.set("9, 14:30")
+        momentos = app._momentos_auto(self.reloj.date())
+        self.poner_foto("foto1.jpg")
+        self.cliente.error = pi.requests.exceptions.ConnectionError("sin red")
+        self.intentar(momentos[0])
+        self.assertEqual(len(self.cliente.subidas), 1)
+        self.assertTrue(app._auto_fallido)
+        self.assertIn("failed", app.lista_auto.get(0))
+        self.assertIn("Auto post failed", app._texto_fallo())
+        app._saltar_auto()
+        self.assertEqual(app._auto_fallido, "")
+        self.assertEqual(app._texto_fallo(), "")
+        self.assertIsNone(app._auto_reintento)
+        self.assertFalse(app.barra_fallos.winfo_ismapped())
+        self.assertNotIn("failed", app.lista_auto.get(0))
+        self.cliente.error = None
+        self.intentar(momentos[1])
+        self.assertEqual(len(self.cliente.subidas), 2)
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+        self.assertEqual(app._texto_fallo(), "")
+
+    def test_horas_auto_validas_y_minutos_fijos(self):
+        app = self.app
+        self.assertEqual(
+            app._leer_horas_auto("9, 14:30, 20"),
+            [(9, None), (14, 30), (20, None)],
+        )
+        self.assertEqual(
+            app._leer_horas_auto("abc, 25, 12:99"), [(10, None)]
+        )
+        self.assertEqual(
+            app._leer_horas_auto("10, 10, 9:05"),
+            [(9, 5), (10, None)],
+        )
+        app.var_auto_hora.set("14:30")
+        momentos = app._momentos_auto(self.reloj.date())
+        self.assertEqual(len(momentos), 1)
+        self.assertEqual((momentos[0].hour, momentos[0].minute), (14, 30))
+
+    def test_guardar_y_cargar_horas_destino_y_cola(self):
+        app = self.app
+        app.var_auto.set(True)
+        app.var_auto_hora.set("9, 14:30, 20")
+        app.var_auto_destino.set("Story")
+        diario = app._momentos_auto(self.reloj.date())
+        hecha = app._clave_slot(diario[0])
+        saltada = app._clave_slot(diario[1])
+        app._auto_hechos.add(hecha)
+        app._auto_saltados.add(saltada)
+        app._guardar_ajustes()
+        app._cargando_ajustes = True
+        app.var_auto_hora.set("7")
+        app.var_auto_destino.set("Feed post")
+        app._auto_hechos = set()
+        app._auto_saltados = set()
+        app._cargando_ajustes = False
+        app._cargar_ajustes()
+        self.assertEqual(app.var_auto_hora.get(), "9, 14:30, 20")
+        self.assertEqual(app.var_auto_destino.get(), "Story")
+        self.assertEqual(app._destino_auto(), "historia")
+        self.assertIn(hecha, app._auto_hechos)
+        self.assertIn(saltada, app._auto_saltados)
+        self.assertEqual(
+            [m.hour for m in app._momentos_auto(self.reloj.date())],
+            [9, 14, 20],
+        )
+
+    def test_ajustes_viejos_de_auto_post(self):
+        app = self.app
+        pi.AJUSTES_FILE.write_text(json.dumps({
+            "auto_hora": 7, "destino": "historia",
+            "auto_hecho": "2026-12-24",
+        }), encoding="utf-8")
+        app._cargar_ajustes()
+        self.assertEqual(app.var_auto_hora.get(), "7")
+        self.assertEqual(app.var_auto_destino.get(), "Story")
+        self.assertEqual(app._auto_hecho, "2026-12-24")
+        self.assertEqual(app._auto_hechos, set())
+
 
 class PruebaPublicar(BaseConFalsos):
     """Camino de publicar: revision, feed, carrusel, historia, tandas y fallos."""
@@ -3675,9 +3969,9 @@ class PruebaHash(unittest.TestCase):
     """SHA256 publicado en la release y en SUMAS.txt."""
 
     def test_sha256_de_archivo(self):
-        with tempfile.TemporaryDirectory(prefix="snaply_hash_") as carpeta:
+        with tempfile.TemporaryDirectory(prefix="lightsee_hash_") as carpeta:
             ruta = Path(carpeta) / "dato.bin"
-            datos = b"SnaplyAI" * 1000
+            datos = b"LightSeeAI" * 1000
             ruta.write_bytes(datos)
             self.assertEqual(
                 pi.sha256_archivo(ruta),
@@ -3699,31 +3993,31 @@ class PruebaHash(unittest.TestCase):
         otro = "2" * 64
         nl = chr(10)
         notas = nl.join([
-            "SnaplyAI 9.9 for Windows.",
+            "LightSeeAI 9.9 for Windows.",
             "",
             "## Check that the file arrived complete (SHA256)",
             "",
             "| File | SHA256 |",
             "| --- | --- |",
-            f"| SnaplyAI.exe | `{otro}` |",
-            f"| SnaplyAI-Setup.exe | `{bueno}` |",
+            f"| LightSeeAI.exe | `{otro}` |",
+            f"| LightSeeAI-Setup.exe | `{bueno}` |",
             "",
             "In Windows, run:",
             "",
             "```",
-            "certutil -hashfile SnaplyAI-Setup.exe SHA256",
+            "certutil -hashfile LightSeeAI-Setup.exe SHA256",
             "```",
             "",
         ])
         self.assertEqual(
-            pi.sha256_publicado(notas, "SnaplyAI-Setup.exe"), bueno
+            pi.sha256_publicado(notas, "LightSeeAI-Setup.exe"), bueno
         )
         self.assertEqual(
-            pi.sha256_publicado(notas, "snaplyai-setup.exe"), bueno
+            pi.sha256_publicado(notas, "lightseeai-setup.exe"), bueno
         )
-        self.assertEqual(pi.sha256_publicado(notas, "SnaplyAI.exe"), otro)
+        self.assertEqual(pi.sha256_publicado(notas, "LightSeeAI.exe"), otro)
         self.assertEqual(pi.sha256_publicado(notas, "otro.exe"), "")
-        self.assertEqual(pi.sha256_publicado("", "SnaplyAI-Setup.exe"), "")
+        self.assertEqual(pi.sha256_publicado("", "LightSeeAI-Setup.exe"), "")
         self.assertEqual(pi.sha256_publicado(notas, ""), "")
 
     def test_hash_en_sumas_txt(self):
@@ -3731,14 +4025,14 @@ class PruebaHash(unittest.TestCase):
         otro = "4" * 64
         nl = chr(10)
         texto = nl.join([
-            f"{otro}  SnaplyAI.exe",
-            f"{bueno} *SnaplyAI-Setup.exe",
+            f"{otro}  LightSeeAI.exe",
+            f"{bueno} *LightSeeAI-Setup.exe",
             "",
         ])
         self.assertEqual(
-            pi.sha256_publicado(texto, "SnaplyAI-Setup.exe"), bueno
+            pi.sha256_publicado(texto, "LightSeeAI-Setup.exe"), bueno
         )
-        self.assertEqual(pi.sha256_publicado(texto, "SnaplyAI.exe"), otro)
+        self.assertEqual(pi.sha256_publicado(texto, "LightSeeAI.exe"), otro)
 
 
 class PruebaActualizacion(BaseConFalsos):
@@ -3749,9 +4043,9 @@ class PruebaActualizacion(BaseConFalsos):
         app = self.app
         app._version_nueva = "9.9"
         app._url_version = (
-            "https://github.com/Yok333/SnaplyAI/releases/tag/v9.9"
+            "https://github.com/Yok333/LightSeeAI/releases/tag/v9.9"
         )
-        app._url_instalador = "https://ejemplo/SnaplyAI-Setup.exe"
+        app._url_instalador = "https://ejemplo/LightSeeAI-Setup.exe"
         app._tamano_instalador = 0
         app._hash_instalador = ""
         app._actualizando = False
@@ -3767,9 +4061,9 @@ class PruebaActualizacion(BaseConFalsos):
         return salida
 
     def test_bajar_con_hash_correcto(self):
-        datos = b"SnaplyAI setup de prueba" * 100
+        datos = b"LightSeeAI setup de prueba" * 100
         bueno = hashlib.sha256(datos).hexdigest()
-        destino = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        destino = self._tmp / "LightSeeAI-Setup-9.9.exe"
         respuesta = FalsaRespuesta(
             datos=datos,
             cabeceras={"Content-Length": str(len(datos))},
@@ -3788,8 +4082,8 @@ class PruebaActualizacion(BaseConFalsos):
         self.assertEqual(destino.read_bytes(), datos)
 
     def test_bajar_con_hash_incorrecto_borra_el_archivo(self):
-        datos = b"SnaplyAI setup de prueba" * 100
-        destino = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        datos = b"LightSeeAI setup de prueba" * 100
+        destino = self._tmp / "LightSeeAI-Setup-9.9.exe"
         respuesta = FalsaRespuesta(datos=datos)
         with mock.patch.object(pi.requests, "get", return_value=respuesta):
             self.app._bajar_actualizacion(
@@ -3800,8 +4094,8 @@ class PruebaActualizacion(BaseConFalsos):
         self.assertFalse(destino.exists())
 
     def test_bajar_sin_hash_publicado_no_instala(self):
-        datos = b"SnaplyAI setup de prueba" * 100
-        destino = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        datos = b"LightSeeAI setup de prueba" * 100
+        destino = self._tmp / "LightSeeAI-Setup-9.9.exe"
         respuesta = FalsaRespuesta(datos=datos)
         with mock.patch.object(pi.requests, "get", return_value=respuesta):
             self.app._bajar_actualizacion(
@@ -3812,9 +4106,9 @@ class PruebaActualizacion(BaseConFalsos):
         self.assertFalse(destino.exists())
 
     def test_bajar_tamano_incorrecto_no_instala(self):
-        datos = b"SnaplyAI setup de prueba" * 100
+        datos = b"LightSeeAI setup de prueba" * 100
         bueno = hashlib.sha256(datos).hexdigest()
-        destino = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        destino = self._tmp / "LightSeeAI-Setup-9.9.exe"
         respuesta = FalsaRespuesta(datos=datos)
         with mock.patch.object(pi.requests, "get", return_value=respuesta):
             self.app._bajar_actualizacion(
@@ -3827,8 +4121,8 @@ class PruebaActualizacion(BaseConFalsos):
 
     def test_atender_listo_instala_con_hash_correcto(self):
         app = self.app
-        datos = b"SnaplyAI setup" * 50
-        ruta = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        datos = b"LightSeeAI setup" * 50
+        ruta = self._tmp / "LightSeeAI-Setup-9.9.exe"
         ruta.write_bytes(datos)
         app._hash_instalador = hashlib.sha256(datos).hexdigest()
         llamadas = []
@@ -3858,8 +4152,8 @@ class PruebaActualizacion(BaseConFalsos):
 
     def test_atender_listo_con_hash_incorrecto_no_ejecuta(self):
         app = self.app
-        datos = b"SnaplyAI setup" * 50
-        ruta = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        datos = b"LightSeeAI setup" * 50
+        ruta = self._tmp / "LightSeeAI-Setup-9.9.exe"
         ruta.write_bytes(datos)
         app._hash_instalador = "0" * 64
         with mock.patch.object(pi.subprocess, "Popen") as popen, \
@@ -3893,7 +4187,7 @@ class PruebaActualizacion(BaseConFalsos):
 
     def test_actualizacion_completa_verifica_e_instala(self):
         app = self.app
-        datos = b"SnaplyAI setup completo" * 200
+        datos = b"LightSeeAI setup completo" * 200
         bueno = hashlib.sha256(datos).hexdigest()
         app._tamano_instalador = len(datos)
         app._hash_instalador = bueno
@@ -3918,14 +4212,14 @@ class PruebaActualizacion(BaseConFalsos):
         self.assertFalse(app._actualizando)
         self.assertEqual(len(llamadas), 1)
         self.assertEqual(
-            llamadas[0][0], str(self._tmp / "SnaplyAI-Setup-9.9.exe")
+            llamadas[0][0], str(self._tmp / "LightSeeAI-Setup-9.9.exe")
         )
         self.assertTrue(app._saliendo)
         self.assertEqual(self.dialogos, [])
 
     def test_actualizacion_con_hash_incorrecto_no_ejecuta(self):
         app = self.app
-        datos = b"SnaplyAI setup completo" * 200
+        datos = b"LightSeeAI setup completo" * 200
         app._tamano_instalador = len(datos)
         app._hash_instalador = "0" * 64
         respuesta = FalsaRespuesta(
@@ -3943,7 +4237,7 @@ class PruebaActualizacion(BaseConFalsos):
         popen.assert_not_called()
         self.assertFalse(app._saliendo)
         self.assertFalse(app._actualizando)
-        self.assertFalse((self._tmp / "SnaplyAI-Setup-9.9.exe").exists())
+        self.assertFalse((self._tmp / "LightSeeAI-Setup-9.9.exe").exists())
         self.assertTrue(
             any("SHA256" in str(dialogo[1]) for dialogo in self.dialogos)
         )
@@ -3954,8 +4248,8 @@ class PruebaActualizacion(BaseConFalsos):
         shutil.rmtree(pi.DATA_DIR, ignore_errors=True)
         pi.DATA_DIR.mkdir(parents=True, exist_ok=True)
         (pi.DATA_DIR / "marca.txt").write_text("dato", encoding="utf-8")
-        datos = b"SnaplyAI setup" * 50
-        ruta = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        datos = b"LightSeeAI setup" * 50
+        ruta = self._tmp / "LightSeeAI-Setup-9.9.exe"
         ruta.write_bytes(datos)
         app._hash_instalador = hashlib.sha256(datos).hexdigest()
         antes = []
@@ -3982,8 +4276,8 @@ class PruebaActualizacion(BaseConFalsos):
 
     def test_si_falla_la_copia_no_instala(self):
         app = self.app
-        datos = b"SnaplyAI setup" * 50
-        ruta = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        datos = b"LightSeeAI setup" * 50
+        ruta = self._tmp / "LightSeeAI-Setup-9.9.exe"
         ruta.write_bytes(datos)
         app._hash_instalador = hashlib.sha256(datos).hexdigest()
         with mock.patch.object(pi, "hacer_copia_automatica",
@@ -4007,21 +4301,21 @@ class PruebaActualizacion(BaseConFalsos):
 
     def datos_release(self, cuerpo, asset_extra=None):
         instalador = {
-            "name": "SnaplyAI-Setup.exe",
-            "browser_download_url": "https://ejemplo/SnaplyAI-Setup.exe",
+            "name": "LightSeeAI-Setup.exe",
+            "browser_download_url": "https://ejemplo/LightSeeAI-Setup.exe",
             "size": 20,
         }
         instalador.update(asset_extra or {})
         return {
             "tag_name": "v9.9",
             "html_url": (
-                "https://github.com/Yok333/SnaplyAI/releases/tag/v9.9"
+                "https://github.com/Yok333/LightSeeAI/releases/tag/v9.9"
             ),
             "body": cuerpo,
             "assets": [
                 {
-                    "name": "SnaplyAI.exe",
-                    "browser_download_url": "https://ejemplo/SnaplyAI.exe",
+                    "name": "LightSeeAI.exe",
+                    "browser_download_url": "https://ejemplo/LightSeeAI.exe",
                     "size": 10,
                 },
                 instalador,
@@ -4044,12 +4338,12 @@ class PruebaActualizacion(BaseConFalsos):
         notas = chr(10).join([
             "| File | SHA256 |",
             "| --- | --- |",
-            f"| SnaplyAI-Setup.exe | `{bueno}` |",
+            f"| LightSeeAI-Setup.exe | `{bueno}` |",
         ])
         self.probar_revision(self.datos_release(notas))
         self.assertEqual(app._version_nueva, "9.9")
         self.assertEqual(
-            app._url_instalador, "https://ejemplo/SnaplyAI-Setup.exe"
+            app._url_instalador, "https://ejemplo/LightSeeAI-Setup.exe"
         )
         self.assertEqual(app._tamano_instalador, 20)
         self.assertEqual(app._hash_instalador, bueno)
@@ -4073,7 +4367,7 @@ class PruebaActualizacion(BaseConFalsos):
             "browser_download_url": "https://ejemplo/SUMAS.txt",
             "size": 80,
         })
-        sumas = f"{bueno}  SnaplyAI-Setup.exe{chr(10)}"
+        sumas = f"{bueno}  LightSeeAI-Setup.exe{chr(10)}"
 
         def responder(url, **_kwargs):
             if url == pi.URL_ULTIMA_VERSION:
@@ -4088,7 +4382,7 @@ class PruebaActualizacion(BaseConFalsos):
         self.probar_revision(self.datos_release("Sin tabla de hashes."))
         self.assertEqual(app._version_nueva, "9.9")
         self.assertEqual(
-            app._url_instalador, "https://ejemplo/SnaplyAI-Setup.exe"
+            app._url_instalador, "https://ejemplo/LightSeeAI-Setup.exe"
         )
         self.assertEqual(app._hash_instalador, "")
 
@@ -4282,8 +4576,8 @@ class PruebaCopias(BaseConFalsos):
         app = self.app
         app._version_nueva = "9.9"
         app._url_version = "https://ejemplo/release"
-        datos = b"SnaplyAI setup" * 50
-        ruta = self._tmp / "SnaplyAI-Setup-9.9.exe"
+        datos = b"LightSeeAI setup" * 50
+        ruta = self._tmp / "LightSeeAI-Setup-9.9.exe"
         ruta.write_bytes(datos)
         app._hash_instalador = hashlib.sha256(datos).hexdigest()
         llamadas = []
@@ -4650,6 +4944,7 @@ class FalsoWinreg:
     """Registro de Windows falso: guarda los valores en un diccionario."""
 
     HKEY_CURRENT_USER = "HKCU"
+    KEY_READ = 1
     KEY_SET_VALUE = 2
     REG_SZ = 1
 
@@ -4710,6 +5005,19 @@ class PruebaInicio(BaseConFalsos):
             self.assertFalse(pi.inicio_con_windows())
             self.assertTrue(pi.poner_inicio_windows(False))
 
+    def test_migrar_inicio_windows_pasa_entrada_vieja(self):
+        falso = FalsoWinreg()
+        falso.valores[pi.RUN_NOMBRE_ANTERIOR] = '"C:\\viejo\\SnaplyAI.exe" --tray'
+        with mock.patch.object(pi, "winreg", falso):
+            self.assertTrue(pi.migrar_inicio_windows())
+            self.assertNotIn(pi.RUN_NOMBRE_ANTERIOR, falso.valores)
+            self.assertEqual(falso.valores[pi.RUN_NOMBRE], pi.comando_inicio())
+            self.assertTrue(pi.inicio_con_windows())
+            falso.valores[pi.RUN_NOMBRE_ANTERIOR] = "resto viejo"
+            self.assertTrue(pi.poner_inicio_windows(False))
+            self.assertNotIn(pi.RUN_NOMBRE, falso.valores)
+            self.assertNotIn(pi.RUN_NOMBRE_ANTERIOR, falso.valores)
+
     def test_inicio_con_windows_sin_acceso(self):
         falso = FalsoWinreg()
         falso.falla = True
@@ -4745,18 +5053,231 @@ class PruebaInicio(BaseConFalsos):
         )
 
 
+class _RutasMigrantes:
+    """Aplica un resultado de migracion y restaura las rutas al salir."""
+
+    NOMBRES = (
+        "DATA_DIR", "BACKUPS_DIR", "SESSION_FILE", "USER_FILE",
+        "PASSWORD_FILE", "AJUSTES_FILE", "POSTED_FILE", "POSTS_FILE",
+        "HUELLAS_FILE", "BORRADOR_FILE", "ESTILOS_FILE", "TEXTOS_FILE",
+        "ACTIVIDAD_FILE", "ERROR_LOG_FILE", "ENTRADA_FILE",
+    )
+
+    def __init__(self, resultado):
+        self.resultado = resultado
+        self.previos = {}
+        self.env = None
+
+    def __enter__(self):
+        self.previos = {nombre: getattr(pi, nombre) for nombre in self.NOMBRES}
+        self.env = pi.os.environ.get("LIGHTSEEAI_DIR")
+        pi._aplicar_migracion(self.resultado)
+        return self
+
+    def __exit__(self, *args):
+        for nombre, valor in self.previos.items():
+            setattr(pi, nombre, valor)
+        if self.env is None:
+            pi.os.environ.pop("LIGHTSEEAI_DIR", None)
+        else:
+            pi.os.environ["LIGHTSEEAI_DIR"] = self.env
+        return False
+
+
+class PruebaMigracionDatos(unittest.TestCase):
+    """Migracion automatica de los datos de SnaplyAI a LightSeeAI."""
+
+    def setUp(self):
+        self._tmp = Path(tempfile.mkdtemp(prefix="lightsee_migra_"))
+        self.addCleanup(shutil.rmtree, self._tmp, ignore_errors=True)
+        self.vieja = self._tmp / "Programs" / "SnaplyAI"
+        self.nueva = self._tmp / "Programs" / "LightSeeAI"
+        self.datos_viejos = self.vieja / "datos"
+        self.copias_viejas = self.vieja / "copias"
+        (self.datos_viejos / "ia").mkdir(parents=True)
+        self.copias_viejas.mkdir(parents=True)
+        self.sesion = json.dumps({
+            "authorization": "synthetic-session-token",
+            "uuid": "synthetic-user",
+        }).encode("utf-8")
+        self.ajustes = {
+            "firma_activa": True,
+            "firma": "Old signature",
+            "firma_logo_activo": True,
+            "firma_logo": str(self.vieja / "logo_marca.png"),
+            "carpeta": str(self.vieja / "fotos"),
+            "export_calidad": 77,
+            "asistente_visto": True,
+            "vigilar": False,
+        }
+        (self.datos_viejos / "ajustes.json").write_text(
+            json.dumps(self.ajustes), encoding="utf-8"
+        )
+        (self.datos_viejos / "sesion.json").write_bytes(self.sesion)
+        (self.datos_viejos / "clave.bin").write_bytes(b"clave-cifrada")
+        (self.datos_viejos / "usuario.txt").write_text("old_user", encoding="utf-8")
+        (self.datos_viejos / "borrador.json").write_text(
+            json.dumps({
+                "texto": "Draft from older version",
+                "fotos": [], "textos_fotos": {},
+            }),
+            encoding="utf-8",
+        )
+        (self.datos_viejos / "textos.json").write_text(
+            json.dumps([{"nombre": "Old text", "texto": "Saved text"}]),
+            encoding="utf-8",
+        )
+        (self.datos_viejos / "ia" / "config.json").write_text(
+            json.dumps({"motor": "local"}), encoding="utf-8"
+        )
+        (self.vieja / "logo_marca.png").write_bytes(b"PNG-old-logo")
+        with zipfile.ZipFile(
+            self.copias_viejas / "datos-2026-12-24_120000.zip", "w"
+        ) as copia:
+            copia.writestr("ajustes.json", json.dumps({
+                "firma": "Backup signature",
+                "export_calidad": 66,
+                "firma_logo": str(self.vieja / "logo_marca.png"),
+            }))
+            copia.writestr("sesion.json", self.sesion)
+        for nombre in pi.ARCHIVOS_APP_ANTERIOR:
+            (self.vieja / nombre).write_bytes(b"old app file")
+        self.usuario = (
+            "datos/ajustes.json", "datos/sesion.json", "datos/clave.bin",
+            "datos/usuario.txt", "datos/borrador.json", "datos/textos.json",
+            "datos/ia/config.json",
+            "copias/datos-2026-12-24_120000.zip", "logo_marca.png",
+        )
+        self.antes = {
+            rel: (self.vieja / rel).read_bytes() for rel in self.usuario
+        }
+
+    def _migrar(self):
+        return pi.migrar_datos_legado(self.nueva, [self.vieja])
+
+    def test_migra_todo_y_conserva_sesion_y_ajustes(self):
+        info = self._migrar()
+        self.assertEqual(info["estado"], "migrado")
+        self.assertEqual(info["origen"], self.vieja)
+        self.assertEqual(info["datos"], self.nueva / "datos")
+        self.assertEqual(info["copias"], self.nueva / "copias")
+        for rel, contenido in self.antes.items():
+            if rel == "datos/ajustes.json":
+                continue
+            self.assertEqual((self.nueva / rel).read_bytes(), contenido)
+        datos = json.loads(
+            (self.nueva / "datos/ajustes.json").read_text(encoding="utf-8")
+        )
+        for clave, valor in self.ajustes.items():
+            if clave in ("firma_logo", "carpeta"):
+                continue
+            self.assertEqual(datos[clave], valor)
+        self.assertEqual(
+            datos["firma_logo"], str(self.nueva / "logo_marca.png")
+        )
+        self.assertEqual(datos["carpeta"], str(self.nueva / "fotos"))
+        self.assertFalse(self.datos_viejos.exists())
+        self.assertFalse(self.copias_viejas.exists())
+        self.assertFalse((self.vieja / "logo_marca.png").exists())
+        self.assertFalse((self.nueva / ".migracion_lightseeai").exists())
+        self.assertFalse((self.nueva / pi.MARCADOR_ORIGEN).exists())
+        with _RutasMigrantes(info):
+            self.assertEqual(pi.DATA_DIR, self.nueva / "datos")
+            self.assertEqual(pi.SESSION_FILE.read_bytes(), self.sesion)
+            self.assertEqual(pi.BACKUPS_DIR, self.nueva / "copias")
+            self.assertEqual(
+                pi.os.environ["LIGHTSEEAI_DIR"],
+                str(self.nueva / "datos" / "ia"),
+            )
+
+    def test_borra_carpeta_vieja_si_solo_tenia_datos(self):
+        for nombre in pi.ARCHIVOS_APP_ANTERIOR:
+            (self.vieja / nombre).unlink()
+        info = self._migrar()
+        self.assertEqual(info["estado"], "migrado")
+        self.assertFalse(self.vieja.exists())
+        self.assertTrue((self.nueva / "datos/sesion.json").is_file())
+
+    def test_sin_datos_viejos_no_hace_nada(self):
+        info = pi.migrar_datos_legado(
+            self.nueva, [self._tmp / "Programs" / "no_existe"]
+        )
+        self.assertEqual(info["estado"], "sin_datos")
+        self.assertEqual(info["datos"], self.nueva / "datos")
+        self.assertFalse((self.nueva / "datos").exists())
+        self.assertFalse((self.nueva / "copias").exists())
+
+    def test_no_pisa_datos_nuevos_que_ya_existen(self):
+        (self.nueva / "datos").mkdir(parents=True)
+        marcador = self.nueva / "datos/ajustes.json"
+        marcador.write_text('{"firma": "nueva"}', encoding="utf-8")
+        info = self._migrar()
+        self.assertEqual(info["estado"], "existente")
+        self.assertEqual(
+            marcador.read_text(encoding="utf-8"), '{"firma": "nueva"}'
+        )
+        self.assertTrue((self.datos_viejos / "sesion.json").is_file())
+        self.assertFalse((self.nueva / "datos/sesion.json").exists())
+
+    def test_si_falla_copia_conserva_datos_viejos_y_avisa(self):
+        with mock.patch.object(
+            pi.shutil, "copytree", side_effect=OSError("disk full (simulated)")
+        ):
+            info = self._migrar()
+        self.assertEqual(info["estado"], "error")
+        self.assertEqual(info["datos"], self.vieja / "datos")
+        self.assertEqual(info["copias"], self.vieja / "copias")
+        for rel, contenido in self.antes.items():
+            self.assertEqual((self.vieja / rel).read_bytes(), contenido)
+        self.assertFalse((self.nueva / "datos").exists())
+        self.assertFalse((self.nueva / "copias").exists())
+        self.assertFalse((self.nueva / ".migracion_lightseeai").exists())
+        mensaje = info["mensaje"]
+        self.assertIn("could not copy your SnaplyAI data", mensaje)
+        self.assertIn("safe", mensaje)
+        self.assertIn(str(self.vieja / "datos"), mensaje)
+        self.assertIn("disk full (simulated)", mensaje)
+        with _RutasMigrantes(info):
+            self.assertEqual(pi.DATA_DIR, self.vieja / "datos")
+            self.assertEqual(pi.BACKUPS_DIR, self.vieja / "copias")
+            self.assertEqual(pi.SESSION_FILE.read_bytes(), self.sesion)
+            self.assertEqual(pi.USER_FILE.read_text(encoding="utf-8"), "old_user")
+
+    def test_copia_vieja_de_snaplyai_se_restaura_desde_lightseeai(self):
+        info = self._migrar()
+        with _RutasMigrantes(info):
+            falso = SimpleNamespace(raiz=None, textos=[])
+            falso.escribir = falso.textos.append
+            falso.estado = lambda texto, color=None: falso.textos.append(texto)
+            copia_vieja = (
+                self.nueva / "copias" / "datos-2026-12-24_120000.zip"
+            )
+            self.assertTrue(pi.App._restaurar_desde(falso, copia_vieja))
+            datos = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+            self.assertEqual(datos["firma"], "Backup signature")
+            self.assertEqual(datos["export_calidad"], 66)
+            self.assertEqual(
+                datos["firma_logo"], str(self.nueva / "logo_marca.png")
+            )
+            self.assertEqual(pi.SESSION_FILE.read_bytes(), self.sesion)
+            self.assertTrue(any("Backup restored" in t for t in falso.textos))
+            self.assertGreaterEqual(
+                len(list((self.nueva / "copias").glob("datos-*.zip"))), 2
+            )
+
+
 class PruebaInstalador(unittest.TestCase):
     """Instalar, quitar y ventana del desinstalador, sin tocar accesos ni el
     registro."""
 
     def setUp(self):
-        self._tmp = Path(tempfile.mkdtemp(prefix="snaply_inst_"))
+        self._tmp = Path(tempfile.mkdtemp(prefix="lightsee_inst_"))
         self.addCleanup(shutil.rmtree, self._tmp, ignore_errors=True)
 
     def _carpeta_con_datos(self, nombre="app"):
         destino = self._tmp / nombre
         (destino / "datos").mkdir(parents=True)
-        for archivo in ("SnaplyAI.exe", "Uninstall SnaplyAI.exe", "README.txt"):
+        for archivo in ("LightSeeAI.exe", "Uninstall LightSeeAI.exe", "README.txt"):
             (destino / archivo).write_bytes(b"x")
         (destino / "datos" / "marca.txt").write_text("dato", encoding="utf-8")
         return destino
@@ -4768,7 +5289,7 @@ class PruebaInstalador(unittest.TestCase):
             self.assertEqual(ins.desinstalar_silencioso(destino, False), 0)
         accesos.assert_called_once_with()
         registro.assert_called_once_with()
-        self.assertFalse((destino / "SnaplyAI.exe").exists())
+        self.assertFalse((destino / "LightSeeAI.exe").exists())
         self.assertFalse((destino / "README.txt").exists())
         self.assertEqual(
             (destino / "datos" / "marca.txt").read_text(encoding="utf-8"),
@@ -4786,7 +5307,7 @@ class PruebaInstalador(unittest.TestCase):
         destino = self._carpeta_con_datos("cierre")
         with mock.patch.object(ins.time, "sleep"):
             ins.borrar_cuando_cierre(destino, True)
-        self.assertFalse((destino / "SnaplyAI.exe").exists())
+        self.assertFalse((destino / "LightSeeAI.exe").exists())
         self.assertTrue((destino / "datos" / "marca.txt").is_file())
         destino2 = self._carpeta_con_datos("cierre2")
         with mock.patch.object(ins.time, "sleep"):
@@ -4806,7 +5327,7 @@ class PruebaInstalador(unittest.TestCase):
     def test_argumentos_en_linea_de_comandos(self):
         destino = self._tmp / "destino"
         with mock.patch.object(ins.sys, "argv", [
-                "SnaplyAI Setup.exe", "--quiet", "--no-desktop",
+                "LightSeeAI Setup.exe", "--quiet", "--no-desktop",
                 "--dest", str(destino)]), \
                 mock.patch.object(ins, "instalar_silencioso",
                                   return_value=0) as instalar:
@@ -4815,7 +5336,7 @@ class PruebaInstalador(unittest.TestCase):
         self.assertEqual(salida.exception.code, 0)
         instalar.assert_called_once_with(destino, False)
         with mock.patch.object(ins.sys, "argv", [
-                "Uninstall SnaplyAI.exe", "--uninstall", "--quiet",
+                "Uninstall LightSeeAI.exe", "--uninstall", "--quiet",
                 "--remove-data"]), \
                 mock.patch.object(ins, "desinstalar_silencioso",
                                   return_value=0) as desinstalar:
@@ -4835,26 +5356,28 @@ class PruebaInstalador(unittest.TestCase):
     def _desinstalar_desde_la_ventana(self, marcar, nombre):
         """Como Windows Settings: abre el desinstalador y se pulsa Remove."""
         destino = self._carpeta_con_datos(nombre)
-        propio = destino / "Uninstall SnaplyAI.exe"
+        propio = destino / "Uninstall LightSeeAI.exe"
         temp = self._tmp / f"temp_{nombre}"
         temp.mkdir()
         with mock.patch.object(ins.sys, "frozen", True, create=True), \
                 mock.patch.object(ins.sys, "executable", str(propio)), \
                 mock.patch.object(ins, "quitar_accesos") as accesos, \
                 mock.patch.object(ins, "quitar_registro") as registro, \
+                mock.patch.object(ins, "quitar_inicio_windows") as inicio, \
                 mock.patch.object(ins.tempfile, "gettempdir",
                                   return_value=str(temp)), \
                 mock.patch.object(ins.subprocess, "Popen") as popen:
             self._ventana_quitar(destino, marcar)._quitar()
         accesos.assert_called_once_with()
         registro.assert_called_once_with()
+        inicio.assert_called_once_with(destino)
         return destino, temp, popen.call_args[0][0]
 
     def test_windows_settings_quitar_sin_marcar_conserva_datos(self):
         destino, temp, argumentos = self._desinstalar_desde_la_ventana(
             False, "ajustes_sin"
         )
-        copia = temp / "snaply_limpiar.exe"
+        copia = temp / "lightseeai_limpiar.exe"
         self.assertEqual(argumentos[:3], [str(copia), "--limpiar", str(destino)])
         self.assertIn("--conservar-datos", argumentos)
         self.assertTrue(copia.is_file())
@@ -4869,8 +5392,8 @@ class PruebaInstalador(unittest.TestCase):
             "dato",
         )
         self.assertEqual([h.name for h in destino.iterdir()], ["datos"])
-        self.assertFalse((destino / "SnaplyAI.exe").exists())
-        self.assertFalse((destino / "Uninstall SnaplyAI.exe").exists())
+        self.assertFalse((destino / "LightSeeAI.exe").exists())
+        self.assertFalse((destino / "Uninstall LightSeeAI.exe").exists())
 
     def test_windows_settings_quitar_marcando_borra_datos(self):
         destino, temp, argumentos = self._desinstalar_desde_la_ventana(
@@ -4879,17 +5402,220 @@ class PruebaInstalador(unittest.TestCase):
         self.assertNotIn("--conservar-datos", argumentos)
         self.assertFalse((destino / "datos").exists())
         with mock.patch.object(ins.sys, "argv",
-                               [str(temp / "snaply_limpiar.exe")] + argumentos[1:]), \
+                               [str(temp / "lightseeai_limpiar.exe")] + argumentos[1:]), \
                 mock.patch.object(ins.time, "sleep"):
             ins.main()
         self.assertFalse(destino.exists())
 
     def test_windows_settings_usa_la_ventana_del_desinstalador(self):
         with mock.patch.object(ins.sys, "argv",
-                               ["Uninstall SnaplyAI.exe", "--uninstall"]), \
+                               ["Uninstall LightSeeAI.exe", "--uninstall"]), \
                 mock.patch.object(ins, "Ventana") as ventana:
             ins.main()
         ventana.assert_called_once_with(True)
+
+
+class _RegistroFalso:
+    """Registro de Windows falso para Run y Uninstall."""
+
+    HKEY_CURRENT_USER = "HKCU"
+    KEY_READ = 1
+    KEY_SET_VALUE = 2
+    REG_SZ = 1
+
+    def __init__(self, valores=None, existentes=None):
+        self.valores = dict(valores or {})
+        self.existentes = set(
+            existentes if existentes is not None else self.valores
+        )
+        self.borradas = []
+
+    def OpenKey(self, raiz, ruta, *args):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def QueryValueEx(self, clave, nombre):
+        if nombre not in self.valores:
+            raise FileNotFoundError(nombre)
+        return self.valores[nombre], self.REG_SZ
+
+    def SetValueEx(self, clave, nombre, reservado, tipo, valor):
+        self.valores[nombre] = valor
+        self.existentes.add(nombre)
+
+    def DeleteValue(self, clave, nombre):
+        self.borradas.append(nombre)
+        self.valores.pop(nombre, None)
+        self.existentes.discard(nombre)
+
+    def DeleteKey(self, raiz, clave):
+        if clave not in self.existentes:
+            raise FileNotFoundError(clave)
+        self.existentes.remove(clave)
+        self.borradas.append(clave)
+
+
+class PruebaReemplazoInstalador(unittest.TestCase):
+    """El instalador reemplaza SnaplyAI y migra el arranque con Windows."""
+
+    def setUp(self):
+        self._tmp = Path(tempfile.mkdtemp(prefix="lightsee_reemplazo_"))
+        self.addCleanup(shutil.rmtree, self._tmp, ignore_errors=True)
+        self.programas = self._tmp / "Programs"
+        self.vieja = self.programas / "SnaplyAI"
+        self.nueva = self.programas / "LightSeeAI"
+        self.fuente = self._tmp / "fuente"
+        (self.vieja / "datos").mkdir(parents=True)
+        (self.vieja / "copias").mkdir()
+        self.fuente.mkdir()
+        for nombre in ins.ARCHIVOS_APP_ANTERIOR:
+            (self.vieja / nombre).write_bytes(b"viejo")
+        (self.vieja / "datos" / "ajustes.json").write_text(
+            '{"firma": "vieja"}', encoding="utf-8"
+        )
+        (self.vieja / "datos" / "sesion.json").write_text(
+            '{"authorization": "sesion"}', encoding="utf-8"
+        )
+        (self.vieja / "copias" / "datos-2026-01-01_100000.zip").write_bytes(b"PK")
+        (self.vieja / "logo_marca.png").write_bytes(b"logo")
+        for nombre in (
+            "LightSeeAI.exe", "Uninstall LightSeeAI.exe", "icono.ico",
+            "logo.png", "README.txt",
+        ):
+            (self.fuente / nombre).write_bytes(b"nuevo")
+
+    def _instalar(self, escritorio=False):
+        with mock.patch.object(ins, "carpeta_origen", return_value=self.fuente), \
+                mock.patch.object(ins, "carpeta_app", return_value=self.nueva), \
+                mock.patch.object(ins, "carpeta_app_anterior",
+                                  return_value=self.vieja), \
+                mock.patch.object(ins, "_carpeta_anterior_registro",
+                                  return_value=None), \
+                mock.patch.object(ins, "crear_acceso") as acceso, \
+                mock.patch.object(ins, "registrar") as registrar, \
+                mock.patch.object(ins, "migrar_inicio_windows") as inicio, \
+                mock.patch.object(ins, "quitar_accesos_anteriores") as acc_old, \
+                mock.patch.object(ins, "quitar_registro_anterior") as reg_old:
+            resultado = ins.instalar(self.nueva, escritorio)
+        return resultado, acceso, registrar, inicio, acc_old, reg_old
+
+    def test_instalar_reemplaza_app_vieja_y_conserva_sus_datos(self):
+        resultado, acceso, registrar, inicio, acc_old, reg_old = self._instalar()
+        self.assertIn("copied", resultado)
+        for nombre in (
+            "LightSeeAI.exe", "icono.ico", "logo.png", "README.txt",
+        ):
+            self.assertTrue((self.nueva / nombre).is_file())
+        for nombre in ins.ARCHIVOS_APP_ANTERIOR:
+            self.assertFalse((self.vieja / nombre).exists())
+        self.assertEqual(
+            (self.vieja / "datos" / "ajustes.json").read_text(encoding="utf-8"),
+            '{"firma": "vieja"}',
+        )
+        self.assertTrue((self.vieja / "datos" / "sesion.json").is_file())
+        self.assertTrue(
+            (self.vieja / "copias" / "datos-2026-01-01_100000.zip").is_file()
+        )
+        self.assertTrue((self.vieja / "logo_marca.png").is_file())
+        marcador = self.nueva / ins.MARCADOR_ORIGEN
+        self.assertEqual(Path(marcador.read_text(encoding="utf-8")), self.vieja)
+        acceso.assert_called_once()
+        self.assertEqual(acceso.call_args[0][0], ins.carpeta_inicio() / "LightSeeAI.lnk")
+        registrar.assert_called_once_with(self.nueva, self.nueva / ins.EXE_APP)
+        inicio.assert_called_once_with(self.nueva / ins.EXE_APP)
+        acc_old.assert_called_once_with()
+        reg_old.assert_called_once_with()
+
+    def test_si_la_vieja_solo_tenia_apps_se_borra_la_carpeta(self):
+        shutil.rmtree(self.vieja / "datos")
+        shutil.rmtree(self.vieja / "copias")
+        (self.vieja / "logo_marca.png").unlink()
+        resultado, acceso, _registrar, _inicio, _acc, _reg = self._instalar(True)
+        self.assertIn("copied", resultado)
+        self.assertFalse(self.vieja.exists())
+        self.assertFalse((self.nueva / ins.MARCADOR_ORIGEN).exists())
+        self.assertEqual(acceso.call_count, 2)
+
+    def test_no_toca_la_vieja_si_el_destino_no_es_el_normal(self):
+        with mock.patch.object(ins, "carpeta_app", return_value=self._tmp / "otro"), \
+                mock.patch.object(ins, "carpeta_app_anterior",
+                                  return_value=self.vieja), \
+                mock.patch.object(ins, "_carpeta_anterior_registro",
+                                  return_value=None):
+            con_datos = ins.limpiar_instalacion_anterior(self._tmp / "temporal")
+        self.assertEqual(con_datos, [])
+        for nombre in ins.ARCHIVOS_APP_ANTERIOR:
+            self.assertTrue((self.vieja / nombre).is_file())
+
+    def test_quitar_accesos_quita_nuevos_y_viejos(self):
+        inicio = self._tmp / "inicio"
+        escritorio = self._tmp / "escritorio"
+        inicio.mkdir()
+        escritorio.mkdir()
+        for carpeta in (inicio, escritorio):
+            for nombre in ("LightSeeAI.lnk", "SnaplyAI.lnk", "otro.lnk"):
+                (carpeta / nombre).write_bytes(b"x")
+        with mock.patch.object(ins, "carpeta_inicio", return_value=inicio), \
+                mock.patch.object(ins, "carpeta_escritorio", return_value=escritorio):
+            ins.quitar_accesos()
+        for carpeta in (inicio, escritorio):
+            self.assertEqual([h.name for h in carpeta.iterdir()], ["otro.lnk"])
+
+    def test_quitar_registro_quita_ambas_claves(self):
+        falso = _RegistroFalso(existentes={
+            ins.CLAVE_DESINSTALACION, ins.CLAVE_ANTERIOR,
+        })
+        with mock.patch.object(ins, "winreg", falso):
+            ins.quitar_registro()
+        self.assertFalse(falso.existentes)
+        self.assertCountEqual(falso.borradas, [
+            ins.CLAVE_DESINSTALACION, ins.CLAVE_ANTERIOR,
+        ])
+
+    def test_migrar_inicio_windows_pasa_al_nombre_nuevo(self):
+        self.nueva.mkdir(parents=True)
+        exe_viejo = self.vieja / "SnaplyAI.exe"
+        falso = _RegistroFalso({
+            "SnaplyAI": f'"{exe_viejo}" --tray',
+            "Otro": "no tocar",
+        })
+        with mock.patch.object(ins, "winreg", falso), \
+                mock.patch.object(ins, "carpeta_app", return_value=self.nueva):
+            self.assertTrue(ins.migrar_inicio_windows(self.nueva / ins.EXE_APP))
+        self.assertNotIn("SnaplyAI", falso.valores)
+        self.assertEqual(
+            falso.valores["LightSeeAI"],
+            f'"{self.nueva / ins.EXE_APP}" --tray',
+        )
+        self.assertEqual(falso.valores["Otro"], "no tocar")
+        with mock.patch.object(ins, "winreg", falso), \
+                mock.patch.object(ins, "carpeta_app", return_value=self.nueva):
+            self.assertTrue(ins.quitar_inicio_windows(self.nueva))
+        self.assertNotIn("LightSeeAI", falso.valores)
+        self.assertEqual(falso.valores["Otro"], "no tocar")
+
+    def test_quitar_inicio_con_destino_ajeno_no_toca_el_registro_real(self):
+        normal = self._tmp / "Programs" / "LightSeeAI"
+        normal.mkdir(parents=True)
+        falso = _RegistroFalso({
+            "LightSeeAI": f'"{normal / ins.EXE_APP}" --tray',
+            "SnaplyAI": f'"{self.vieja / ins.EXE_APP_ANTERIOR}" --tray',
+        })
+        with mock.patch.object(ins, "winreg", falso), \
+                mock.patch.object(ins, "carpeta_app", return_value=normal):
+            self.assertTrue(ins.quitar_inicio_windows(self._tmp / "otro"))
+        self.assertIn("LightSeeAI", falso.valores)
+        self.assertIn("SnaplyAI", falso.valores)
+        with mock.patch.object(ins, "winreg", falso), \
+                mock.patch.object(ins, "carpeta_app", return_value=normal):
+            self.assertTrue(ins.quitar_inicio_windows(normal))
+        self.assertNotIn("LightSeeAI", falso.valores)
+        self.assertNotIn("SnaplyAI", falso.valores)
 
 
 class IconoTrayFalso:
@@ -4906,13 +5632,403 @@ class IconoTrayFalso:
         self.detenido = True
 
 
+class PruebaAsistente(BaseConFalsos):
+    """Asistente de primera vez y boton Check everything."""
+
+    def setUp(self):
+        super().setUp()
+        app = self.app
+        app.cliente = None
+        app.cuenta = ""
+        app.var_carpeta.set("")
+        app.var_vigilar.set(False)
+        app.var_tray.set(False)
+        app.var_inicio.set(False)
+        app.var_firma.set(False)
+        app.var_firma_logo.set(False)
+        app.ruta_logo_firma = ""
+        app.entrada_firma.delete(0, "end")
+        app.var_borde.set(True)
+        app.var_auto.set(False)
+        app.var_auto_hora.set("10")
+        app.var_auto_destino.set("Feed post")
+        for clave in pi.DIAS_AUTO:
+            app.var_auto_dias[clave].set(False)
+        app._asistente_visto = False
+        app._ventana_asistente = None
+        app._asistente_en_revision = False
+        app.etiquetas_asistente_check = {}
+
+    def abrir(self, paso=0):
+        app = self.app
+        app.abrir_asistente(paso)
+        self.raiz.update_idletasks()
+        return app._ventana_asistente
+
+    def revisar(self):
+        return {
+            d["clave"]: d for d in self.app._revisar_configuracion()
+        }
+
+    def test_abre_primera_vez_y_guarda_la_marca(self):
+        app = self.app
+        self.assertEqual(str(app.boton_asistente.cget("text")), "Setup guide")
+        # Si la ventana esta escondida en la bandeja, no se abre solo.
+        with mock.patch.object(app.raiz, "state", return_value="withdrawn"), \
+                mock.patch.object(app.raiz, "winfo_viewable",
+                                  return_value=False):
+            app._abrir_asistente_primera_vez()
+        self.assertIsNone(app._ventana_asistente)
+        self.assertIs(app._asistente_visto, False)
+        with mock.patch.object(app.raiz, "state", return_value="normal"), \
+                mock.patch.object(app.raiz, "winfo_viewable",
+                                  return_value=True):
+            app._abrir_asistente_primera_vez()
+        ventana = app._ventana_asistente
+        self.assertIsNotNone(ventana)
+        self.assertEqual(ventana.title(), "First-time setup")
+        self.assertEqual(
+            str(app.etiqueta_asistente_paso.cget("text")), "Step 1 of 4"
+        )
+        self.assertIn(
+            "Connect your account",
+            str(app.etiqueta_asistente_titulo.cget("text")),
+        )
+        self.assertTrue(str(
+            app.etiqueta_asistente_estado.cget("text")
+        ).startswith("To do: Connect your Instagram account"))
+        app.boton_asistente_cerrar.invoke()
+        self.assertIsNone(app._ventana_asistente)
+        self.assertIs(app._asistente_visto, True)
+        self.assertNotIn(ventana, self._ventanas())
+        guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        self.assertIs(guardado.get("asistente_visto"), True)
+        # Ya visto: no se abre solo otra vez.
+        with mock.patch.object(app.raiz, "state", return_value="normal"), \
+                mock.patch.object(app.raiz, "winfo_viewable",
+                                  return_value=True):
+            app._abrir_asistente_primera_vez()
+        self.assertIsNone(app._ventana_asistente)
+        # El boton de la cabecera lo abre cuando quieras.
+        app.boton_asistente.invoke()
+        self.assertIsNotNone(app._ventana_asistente)
+        self.assertEqual(app._ventana_asistente.title(), "First-time setup")
+        app.cerrar_asistente()
+
+    def test_pasos_cuatro_y_navegacion(self):
+        app = self.app
+        self.abrir()
+        self.assertEqual(
+            str(app.boton_asistente_atras.cget("state")), "disabled"
+        )
+        self.assertEqual(
+            str(app.boton_asistente_siguiente.cget("text")), "Next"
+        )
+        app.boton_asistente_siguiente.invoke()
+        self.assertEqual(
+            str(app.etiqueta_asistente_paso.cget("text")), "Step 2 of 4"
+        )
+        self.assertIn(
+            "photo folder",
+            str(app.etiqueta_asistente_titulo.cget("text")),
+        )
+        self.assertTrue(str(
+            app.etiqueta_asistente_estado.cget("text")
+        ).startswith("To do: Choose the folder"))
+        app.boton_asistente_atras.invoke()
+        self.assertEqual(
+            str(app.etiqueta_asistente_paso.cget("text")), "Step 1 of 4"
+        )
+        for _ in range(3):
+            app.boton_asistente_siguiente.invoke()
+        self.assertEqual(
+            str(app.etiqueta_asistente_paso.cget("text")), "Step 4 of 4"
+        )
+        estado = str(app.etiqueta_asistente_estado.cget("text"))
+        self.assertIn("Optional: Auto post is off", estado)
+        self.assertIn("To do: Turn on «Minimize to the tray»", estado)
+        self.assertEqual(
+            str(app.boton_asistente_siguiente.cget("text")), "Finish"
+        )
+        app.boton_asistente_siguiente.invoke()
+        self.assertIsNone(app._ventana_asistente)
+        self.assertIs(app._asistente_visto, True)
+
+    def test_check_everything_dice_que_falta(self):
+        app = self.app
+        self.abrir()
+        app.boton_asistente_check.invoke()
+        self.assertTrue(app._asistente_en_revision)
+        self.assertEqual(
+            str(app.etiqueta_asistente_resumen.cget("text")),
+            "Still to do: 3 items.",
+        )
+        etiquetas = app.etiquetas_asistente_check
+        self.assertEqual(
+            set(etiquetas),
+            {"cuenta", "carpeta", "firma", "horario", "avisos"},
+        )
+        self.assertTrue(str(etiquetas["cuenta"].cget("text")).startswith(
+            "TO DO — Account: Connect"
+        ))
+        self.assertTrue(str(etiquetas["carpeta"].cget("text")).startswith(
+            "TO DO — Photos folder: Choose"
+        ))
+        self.assertTrue(str(etiquetas["firma"].cget("text")).startswith(
+            "OPTIONAL — Signature:"
+        ))
+        self.assertIn("Signature is off", str(etiquetas["firma"].cget("text")))
+        self.assertTrue(str(etiquetas["horario"].cget("text")).startswith(
+            "OPTIONAL — Auto post time:"
+        ))
+        self.assertTrue(str(etiquetas["avisos"].cget("text")).startswith(
+            "TO DO — Notifications: Turn on"
+        ))
+        # Configurar lo necesario y volver a revisar.
+        self.cliente = FalsoClienteInstagram()
+        app.cliente = self.cliente
+        app.cuenta = "ana"
+        carpeta = self.carpeta_nueva("guide")
+        app.var_carpeta.set(str(carpeta))
+        app.var_vigilar.set(True)
+        app.var_tray.set(True)
+        app.boton_asistente_volver.invoke()
+        self.assertFalse(app._asistente_en_revision)
+        app.boton_asistente_check.invoke()
+        self.assertEqual(
+            str(app.etiqueta_asistente_resumen.cget("text")),
+            "All set. Nothing is missing.",
+        )
+        etiquetas = app.etiquetas_asistente_check
+        self.assertEqual(
+            str(etiquetas["cuenta"].cget("text")),
+            "OK — Account: Connected as @ana.",
+        )
+        self.assertIn(
+            "OK — Photos folder: Folder:",
+            str(etiquetas["carpeta"].cget("text")),
+        )
+        self.assertTrue(str(etiquetas["firma"].cget("text")).startswith(
+            "OPTIONAL"
+        ))
+        self.assertTrue(str(etiquetas["horario"].cget("text")).startswith(
+            "OPTIONAL"
+        ))
+        self.assertIn(
+            "OK — Notifications:", str(etiquetas["avisos"].cget("text"))
+        )
+        app.cerrar_asistente()
+
+    def test_check_detecta_carpeta_firma_y_horario(self):
+        app = self.app
+        self.cliente = FalsoClienteInstagram()
+        app.cliente = self.cliente
+        app.cuenta = "ana"
+        app.var_tray.set(True)
+        app.var_carpeta.set(str(self._tmp / "no_existe"))
+        datos = self.revisar()
+        self.assertEqual(datos["carpeta"]["estado"], "falta")
+        self.assertIn("missing", datos["carpeta"]["texto"])
+        carpeta = self.carpeta_nueva("guide")
+        app.var_carpeta.set(str(carpeta))
+        app.var_vigilar.set(False)
+        datos = self.revisar()
+        self.assertEqual(datos["carpeta"]["estado"], "falta")
+        self.assertIn(
+            "Watch folder for new photos", datos["carpeta"]["texto"]
+        )
+        app.var_vigilar.set(True)
+        self.assertEqual(self.revisar()["carpeta"]["estado"], "ok")
+        app.var_firma.set(True)
+        datos = self.revisar()
+        self.assertEqual(datos["firma"]["estado"], "falta")
+        self.assertIn("no name or image", datos["firma"]["texto"])
+        app.entrada_firma.insert(0, "Ana")
+        datos = self.revisar()
+        self.assertEqual(datos["firma"]["estado"], "ok")
+        self.assertIn("«Ana»", datos["firma"]["texto"])
+        app.var_auto.set(True)
+        datos = self.revisar()
+        self.assertEqual(datos["horario"]["estado"], "falta")
+        self.assertIn("no day selected", datos["horario"]["texto"])
+        app.var_auto_dias[pi.DIAS_AUTO[3]].set(True)
+        app.var_auto_hora.set("abc, 25")
+        datos = self.revisar()
+        self.assertEqual(datos["horario"]["estado"], "falta")
+        self.assertIn(
+            "Times is empty or not valid", datos["horario"]["texto"]
+        )
+        app.var_auto_hora.set("9, 14:30")
+        app.var_auto_destino.set("Story")
+        datos = self.revisar()
+        self.assertEqual(datos["horario"]["estado"], "ok")
+        self.assertIn("9, 14:30 on Thu, to Story.", datos["horario"]["texto"])
+        app.var_tray.set(False)
+        app.var_inicio.set(False)
+        datos = self.revisar()
+        self.assertEqual(datos["avisos"]["estado"], "falta")
+        self.assertIn("Minimize to the tray", datos["avisos"]["texto"])
+        app.var_inicio.set(True)
+        self.assertEqual(self.revisar()["avisos"]["estado"], "ok")
+        self.assertEqual(
+            len([
+                d for d in app._revisar_configuracion()
+                if d["estado"] == "falta"
+            ]),
+            0,
+        )
+
+    def test_controles_del_asistente_cambian_el_estado(self):
+        app = self.app
+        self.abrir()
+        app.boton_asistente_siguiente.invoke()
+        casilla = self.buscar(
+            app._ventana_asistente, tk.Checkbutton,
+            "Watch folder for new photos",
+        )
+        self.assertIsNotNone(casilla)
+        self.assertFalse(app.var_vigilar.get())
+        casilla.invoke()
+        self.assertTrue(app.var_vigilar.get())
+        app.boton_asistente_siguiente.invoke()
+        firma = self.buscar(
+            app._ventana_asistente, tk.Checkbutton,
+            "Signature on every photo",
+        )
+        self.assertIsNotNone(firma)
+        firma.invoke()
+        self.assertTrue(app.var_firma.get())
+        self.assertIn(
+            "has no name or image",
+            str(app.etiqueta_asistente_estado.cget("text")),
+        )
+        app.entrada_firma.insert(0, "Ana")
+        app._asistente_cambio()
+        self.assertTrue(str(
+            app.etiqueta_asistente_estado.cget("text")
+        ).startswith("Ready: Signature on every photo"))
+        app.boton_asistente_siguiente.invoke()
+        bandeja = self.buscar(
+            app._ventana_asistente, tk.Checkbutton, "Minimize to the tray"
+        )
+        self.assertIsNotNone(bandeja)
+        bandeja.invoke()
+        self.assertTrue(app.var_tray.get())
+        self.assertIn(
+            "Ready: Notifications are on",
+            str(app.etiqueta_asistente_estado.cget("text")),
+        )
+        guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        self.assertIs(guardado.get("tray"), True)
+        self.assertIs(guardado.get("firma_activa"), True)
+        self.assertIs(guardado.get("vigilar"), True)
+        app.cerrar_asistente()
+
+    def test_asistente_lleva_a_la_seccion_elegida(self):
+        app = self.app
+        self.abrir()
+        self.assertEqual(
+            str(app.boton_asistente_accion.cget("text")), "Go to account"
+        )
+        with mock.patch.object(app.raiz, "deiconify"), \
+                mock.patch.object(app.raiz, "lift"), \
+                mock.patch.object(app.raiz, "attributes"), \
+                mock.patch.object(app.raiz, "update_idletasks"):
+            app.boton_asistente_accion.invoke()
+        self.assertIsNone(app._ventana_asistente)
+        self.assertTrue(app._asistente_visto)
+        self.assertTrue(app.formulario_cuenta.winfo_manager())
+        app.abrir_asistente(1)
+        self.assertEqual(
+            str(app.boton_asistente_accion.cget("text")), "Choose folder…"
+        )
+        with mock.patch.object(app, "elegir_carpeta") as elegir, \
+                mock.patch.object(app.raiz, "deiconify"), \
+                mock.patch.object(app.raiz, "lift"), \
+                mock.patch.object(app.raiz, "attributes"), \
+                mock.patch.object(app.raiz, "update_idletasks"):
+            app.boton_asistente_accion.invoke()
+        elegir.assert_called_once_with()
+        self.assertIsNone(app._ventana_asistente)
+        app.abrir_asistente(2)
+        with mock.patch.object(app.raiz, "deiconify"), \
+                mock.patch.object(app.raiz, "lift"), \
+                mock.patch.object(app.raiz, "attributes"), \
+                mock.patch.object(app.raiz, "update_idletasks"):
+            app.boton_asistente_accion.invoke()
+        self.assertIsNone(app._ventana_asistente)
+        app.abrir_asistente(3)
+        with mock.patch.object(app.raiz, "deiconify"), \
+                mock.patch.object(app.raiz, "lift"), \
+                mock.patch.object(app.raiz, "attributes"), \
+                mock.patch.object(app.raiz, "update_idletasks"):
+            app.boton_asistente_accion.invoke()
+        self.assertIsNone(app._ventana_asistente)
+
+    def test_marca_del_asistente_se_guarda_y_se_carga(self):
+        app = self.app
+        app._asistente_visto = False
+        app._guardar_ajustes()
+        guardado = json.loads(pi.AJUSTES_FILE.read_text(encoding="utf-8"))
+        self.assertIs(guardado.get("asistente_visto"), False)
+        app._asistente_visto = True
+        app._guardar_ajustes()
+        app._cargando_ajustes = False
+        app._asistente_visto = False
+        app._cargar_ajustes()
+        self.assertIs(app._asistente_visto, True)
+        # Un archivo viejo sin la marca no abre el asistente solo.
+        pi.AJUSTES_FILE.write_text(
+            json.dumps({"vigilar": False}), encoding="utf-8"
+        )
+        app._asistente_visto = False
+        app._cargar_ajustes()
+        self.assertIs(app._asistente_visto, True)
+
+
 class PruebaVentanaPrincipal(BaseConFalsos):
     """Atajos, dialogo de cierre, cerrar del todo y opcion de bandeja."""
+
+    def test_no_guarda_ajustes_mientras_estan_cargando(self):
+        app = self.app
+        archivo = pi.AJUSTES_FILE
+        archivo.parent.mkdir(parents=True, exist_ok=True)
+        archivo.write_text('{"firma": "marca"}', encoding="utf-8")
+        app._cargando_ajustes = True
+        try:
+            app._guardar_ajustes()
+        finally:
+            app._cargando_ajustes = False
+        self.assertEqual(
+            archivo.read_text(encoding="utf-8"), '{"firma": "marca"}'
+        )
+
+    def test_marca_nueva_sin_nombre_viejo_en_la_interfaz(self):
+        self.assertEqual(self.raiz.title(), "LightSeeAI")
+        self.assertEqual(pi.APP_NOMBRE, "LightSeeAI")
+        self.assertEqual(pi.LEMA, "SHOOT · SIGN · SHARE")
+        textos = []
+
+        def recorrer(widget):
+            try:
+                texto = widget.cget("text")
+            except tk.TclError:
+                texto = ""
+            if texto:
+                textos.append(str(texto))
+            for hijo in widget.winfo_children():
+                recorrer(hijo)
+
+        recorrer(self.raiz)
+        self.assertIn(pi.LEMA, textos)
+        for texto in textos:
+            self.assertNotIn("Snaply", texto)
+            self.assertNotIn("SNAPLY", texto.upper())
 
     def _pulsar_en_dialogo_de_cierre(self, texto):
         def buscar():
             for ventana in self._ventanas():
-                if ventana.title() != "Close SnaplyAI":
+                if ventana.title() != "Close LightSeeAI":
                     continue
                 boton = self.buscar(ventana, ttk.Button, texto)
                 if boton is not None:
@@ -5011,7 +6127,7 @@ class PruebaVentanaPrincipal(BaseConFalsos):
         self.assertEqual(len(icono.avisos), 1)
         self.assertIs(app._icono_tray, icono)
         self.assertIn(
-            "SnaplyAI keeps running in the tray",
+            "LightSeeAI keeps running in the tray",
             app.registro.get("1.0", "end"),
         )
 
@@ -5065,10 +6181,10 @@ class PruebaVentanaPrincipal(BaseConFalsos):
         icono = creados[0]
         self.assertTrue(icono.corrio)
         self.assertIs(app._icono_tray, icono)
-        self.assertEqual(icono.nombre, "SnaplyAI")
-        self.assertEqual(icono.titulo, f"SnaplyAI {pi.VERSION}")
+        self.assertEqual(icono.nombre, "LightSeeAI")
+        self.assertEqual(icono.titulo, f"LightSeeAI {pi.VERSION}")
         abrir, salir = icono.menu
-        self.assertEqual(abrir.texto, "Open SnaplyAI")
+        self.assertEqual(abrir.texto, "Open LightSeeAI")
         self.assertTrue(abrir.default)
         app.cola.queue.clear()
         abrir.accion()
@@ -5084,7 +6200,7 @@ class PruebaErrores(unittest.TestCase):
     """Registro de fallos en datos/error.log y aviso al usuario."""
 
     def setUp(self):
-        self._tmp = Path(tempfile.mkdtemp(prefix="snaply_error_"))
+        self._tmp = Path(tempfile.mkdtemp(prefix="lightsee_error_"))
         self.addCleanup(shutil.rmtree, self._tmp, ignore_errors=True)
         self.log = self._tmp / "datos" / "error.log"
         parche = mock.patch.object(pi, "ERROR_LOG_FILE", self.log)
@@ -5101,7 +6217,7 @@ class PruebaErrores(unittest.TestCase):
     def test_apunta_version_python_y_traza(self):
         self.assertEqual(pi.registrar_error("prueba", self._fallo("se rompio")), self.log)
         texto = self.log.read_text(encoding="utf-8")
-        self.assertIn(f"SnaplyAI {pi.VERSION}", texto)
+        self.assertIn(f"LightSeeAI {pi.VERSION}", texto)
         self.assertIn("Python ", texto)
         self.assertIn("(prueba)", texto)
         self.assertIn("Traceback", texto)
@@ -5171,6 +6287,191 @@ class PruebaErrores(unittest.TestCase):
         self.assertIn(
             "RuntimeError: sin pantalla", self.log.read_text(encoding="utf-8")
         )
+
+
+class PruebaHistogramaDatos(unittest.TestCase):
+    """Histograma de la foto y aviso de luces y sombras cortadas."""
+
+    def test_foto_blanca_y_foto_negra(self):
+        datos = pi.datos_histograma(
+            Image.new("RGB", (30, 20), (255, 255, 255))
+        )
+        self.assertEqual(datos["luces"], 100.0)
+        self.assertEqual(datos["sombras"], 0.0)
+        self.assertEqual(sum(datos["luz"]), 600)
+        self.assertEqual(sum(datos["rojo"]), 600)
+        self.assertEqual(sum(datos["verde"]), 600)
+        self.assertEqual(sum(datos["azul"]), 600)
+        self.assertEqual(datos["luz"][255], 600)
+        negra = pi.datos_histograma(Image.new("RGB", (10, 10), (0, 0, 0)))
+        self.assertEqual(negra["luces"], 0.0)
+        self.assertEqual(negra["sombras"], 100.0)
+        gris = pi.datos_histograma(Image.new("RGB", (10, 10), (128, 128, 128)))
+        self.assertEqual(gris["luces"], 0.0)
+        self.assertEqual(gris["sombras"], 0.0)
+        self.assertEqual(gris["luz"][128], 100)
+
+    def test_cuenta_porcentaje_por_pixeles(self):
+        imagen = Image.new("RGB", (10, 10), (128, 128, 128))
+        dibujo = ImageDraw.Draw(imagen)
+        dibujo.rectangle((0, 0, 4, 0), fill=(255, 255, 255))
+        dibujo.rectangle((0, 1, 1, 1), fill=(0, 0, 0))
+        datos = pi.datos_histograma(imagen)
+        self.assertEqual(datos["luces"], 5.0)
+        self.assertEqual(datos["sombras"], 2.0)
+
+    def test_un_canal_claro_cuenta_como_luz_cortada(self):
+        datos = pi.datos_histograma(
+            Image.new("RGB", (4, 1), (128, 128, 255))
+        )
+        self.assertEqual(datos["luces"], 100.0)
+        self.assertEqual(datos["sombras"], 0.0)
+
+    def test_texto_histograma(self):
+        self.assertEqual(
+            pi.texto_histograma(0.1, 0.4), "Lights and shadows are fine."
+        )
+        self.assertEqual(
+            pi.texto_histograma(2.0, 0.0), "Lights clipped: 2.0%"
+        )
+        self.assertEqual(
+            pi.texto_histograma(0.0, 1.0), "Shadows clipped: 1.0%"
+        )
+        self.assertEqual(
+            pi.texto_histograma(2.0, 1.0),
+            "Lights clipped: 2.0%  ·  Shadows clipped: 1.0%",
+        )
+
+
+class PruebaColoresEfectoApp(BaseConApp):
+    """Los colores de efecto van debajo del deslizador de su efecto."""
+
+    def test_colores_debajo_de_su_deslizador(self):
+        app = self.app
+        panel = app.paneles_efecto[0]
+        marco = panel["frame"]
+        hijos = marco.pack_slaves()
+        botones = panel["botones_colores"]
+        esperados = {
+            "fuga_luz": ("Light leak", ("fuga_color",)),
+            "split_toning": (
+                "Split tone", ("tono_sombras", "tono_luces")
+            ),
+            "duotono": ("Duotone", ("duo_negro", "duo_claro")),
+            "color_pop": ("Color pop", ("pop_color",)),
+        }
+        for efecto, (texto, claves) in esperados.items():
+            with self.subTest(efecto=efecto):
+                fila = None
+                for hijo in marco.winfo_children():
+                    if not isinstance(hijo, tk.Frame):
+                        continue
+                    etiqueta = next((
+                        w for w in hijo.winfo_children()
+                        if isinstance(w, tk.Label)
+                        and str(w.cget("text")) == texto
+                    ), None)
+                    escala = next((
+                        w for w in hijo.winfo_children()
+                        if isinstance(w, tk.Scale)
+                        and str(w.cget("variable"))
+                        == str(app.var_efectos[efecto])
+                    ), None)
+                    if etiqueta is not None and escala is not None:
+                        fila = hijo
+                        break
+                self.assertIsNotNone(fila, f"falta la fila de {texto}")
+                fila_color = botones[claves[0]].master
+                self.assertIs(fila_color.master, marco)
+                self.assertEqual(
+                    hijos.index(fila_color), hijos.index(fila) + 1
+                )
+                for clave in claves:
+                    self.assertIs(botones[clave].master, fila_color)
+                    self.assertEqual(
+                        str(botones[clave].cget("bg")),
+                        pi.COLORES_EFECTO[clave],
+                    )
+        self.assertEqual(
+            set(botones),
+            {"tono_sombras", "tono_luces", "duo_negro", "duo_claro",
+             "pop_color", "fuga_color"},
+        )
+
+
+class PruebaHistogramaApp(BaseConApp):
+    """El panel Adjust & effects muestra el histograma de la foto."""
+
+    def test_panel_muestra_histograma_y_aviso(self):
+        panel = self.app.paneles_efecto[0]
+        self.assertIn("histograma", panel)
+        self.assertIn("etiqueta_histograma", panel)
+        blanca = Image.new("RGB", (60, 40), (255, 255, 255))
+        self.app._pintar_histograma(panel, pi.datos_histograma(blanca))
+        self.assertTrue(panel["histograma"].find_withtag("hist"))
+        self.assertEqual(
+            panel["etiqueta_histograma"].cget("text"),
+            "Lights clipped: 100.0%",
+        )
+        gris = Image.new("RGB", (60, 40), (128, 128, 128))
+        self.app._pintar_histograma(panel, pi.datos_histograma(gris))
+        self.assertEqual(
+            panel["etiqueta_histograma"].cget("text"),
+            "Lights and shadows are fine.",
+        )
+
+    def test_histograma_sin_foto_se_limpia(self):
+        panel = self.app.paneles_efecto[0]
+        self.app._pintar_histograma(panel, None)
+        self.assertFalse(panel["histograma"].find_withtag("hist"))
+        self.assertEqual(
+            panel["etiqueta_histograma"].cget("text"), "No photo"
+        )
+
+    def test_histograma_de_la_foto_se_actualiza(self):
+        foto = self.crear_foto("histograma.jpg")
+        self.usar_fotos(foto)
+        self.elegir(0)
+        self.app._actualizar_histograma(forzar=True)
+        self.assertIsNotNone(self.app._histograma_actual)
+        self.assertEqual(sum(self.app._histograma_actual["luz"]), 256 * 256)
+
+
+class PruebaDpi(unittest.TestCase):
+    """Escala de Windows para las pantallas al 125-150 %."""
+
+    def test_escala_desde_dpi(self):
+        self.assertEqual(pi.escala_desde_dpi(96), 1.0)
+        self.assertEqual(pi.escala_desde_dpi(120), 1.25)
+        self.assertEqual(pi.escala_desde_dpi(144), 1.5)
+        self.assertEqual(pi.escala_desde_dpi(192), 2.0)
+        self.assertEqual(pi.escala_desde_dpi(72), 1.0)
+        self.assertEqual(pi.escala_desde_dpi(0), 1.0)
+        self.assertEqual(pi.escala_desde_dpi("mal"), 1.0)
+
+    def test_escala_dpi_lee_tk(self):
+        raiz = SimpleNamespace(winfo_fpixels=lambda _medida: 144.0)
+        self.assertEqual(pi.escala_dpi(raiz), 1.5)
+        self.assertEqual(pi.escala_dpi(SimpleNamespace()), 1.0)
+
+    def test_tamano_con_escala_no_sale_de_la_pantalla(self):
+        self.assertEqual(
+            pi.tamano_con_escala(1200, 990, 1.0, 1920, 1080),
+            (1200, 990),
+        )
+        self.assertEqual(
+            pi.tamano_con_escala(1200, 990, 1.5, 1920, 1080),
+            (1800, 960),
+        )
+        self.assertEqual(
+            pi.tamano_con_escala(1200, 990, 1.25, 1366, 768),
+            (1366, 668),
+        )
+
+    def test_px_agranda_los_pixeles_de_diseno(self):
+        app = SimpleNamespace(_escala=1.5)
+        self.assertEqual(pi.App._px(app, 366), 549)
+        self.assertEqual(pi.App._px(app, 0), 1)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Ventana de SnaplyAI: textos y hashtags con el motor de CaptionAI.
+"""Ventana de LightSeeAI: textos y hashtags con el motor de CaptionAI.
 
 La ventana usa la foto elegida en la lista y escribe el texto en la caja del
 post. El motor (carpeta «captionai») hace el trabajo.
@@ -52,7 +52,7 @@ def entero(valor, reserva, minimo, maximo):
 def abrir_ventana(app):
     """Abre (o trae al frente) la ventana de textos con IA."""
     from publicar_instagram import (
-        ACENTO, BORDE, CIAN, ERROR, EXITO, FUENTE, MAX_TEXTO, TARJETA,
+        ACENTO, ACENTO_TEXTO, BORDE, CIAN, ERROR, EXITO, FUENTE, MAX_TEXTO, TARJETA,
         TARJETA_ALT, TEXTO, TEXTO_SUAVE, motor_caption,
     )
 
@@ -69,7 +69,7 @@ def abrir_ventana(app):
     motor = motor_caption()
     if motor is None:
         messagebox.showerror(
-            "SnaplyAI",
+            "LightSeeAI",
             "The caption engine did not start. The folder «captionai» is "
             "missing or broken.",
             parent=app.raiz,
@@ -79,7 +79,7 @@ def abrir_ventana(app):
     ajustes = motor["cargar"]()
     servicio = motor["servicio"].CaptionService(ajustes, motor["HistoryStore"]())
 
-    ventana, marco = app._ventana_secundaria("SnaplyAI captions")
+    ventana, marco = app._ventana_secundaria("LightSeeAI captions")
     app._ventana_caption = ventana
 
     def rotulo(padre, texto):
@@ -136,7 +136,7 @@ def abrir_ventana(app):
     caja.grid(row=5, column=0, sticky="ew", pady=(10, 0))
     lista = tk.Listbox(
         caja, height=5, width=58, activestyle="none", bg=TARJETA_ALT,
-        fg=TEXTO, selectbackground=ACENTO, selectforeground="#ffffff",
+        fg=TEXTO, selectbackground=ACENTO, selectforeground=ACENTO_TEXTO,
         highlightthickness=1, highlightbackground=BORDE, bd=0,
         font=(FUENTE, 10), exportselection=False,
     )
@@ -236,7 +236,7 @@ def abrir_ventana(app):
         boton_escribir.configure(state="normal")
         if tipo == "error":
             etiqueta_nota.configure(text=f"Could not write the captions: {dato}")
-            app.escribir(f"SnaplyAI: could not write the captions: {dato}")
+            app.escribir(f"LightSeeAI: could not write the captions: {dato}")
             return
         lista.delete(0, "end")
         for texto in dato.captions:
@@ -253,14 +253,14 @@ def abrir_ventana(app):
             partes.append(dato.warning)
         etiqueta_nota.configure(text="  ·  ".join(partes))
         app.escribir(
-            f"SnaplyAI: {len(dato.captions)} caption(s) and "
+            f"LightSeeAI: {len(dato.captions)} caption(s) and "
             f"{len(dato.hashtags)} hashtags for {Path(dato.info.path).name}."
         )
 
     def escribir():
         ruta = app.foto_caption()
         if not ruta:
-            messagebox.showinfo("SnaplyAI", "Add a photo first.", parent=ventana)
+            messagebox.showinfo("LightSeeAI", "Add a photo first.", parent=ventana)
             return
         actualizar_foto()
         texto_ajustes = ajustes_texto()
@@ -287,7 +287,7 @@ def abrir_ventana(app):
         seleccion = lista.curselection()
         if not seleccion:
             messagebox.showinfo(
-                "SnaplyAI", "Choose a caption in the list first.", parent=ventana
+                "LightSeeAI", "Choose a caption in the list first.", parent=ventana
             )
             return
         texto = lista.get(seleccion[0]).strip()
@@ -295,7 +295,7 @@ def abrir_ventana(app):
         if con_hashtags and etiquetas:
             texto = f"{texto}\n\n{etiquetas}"
         app._poner_texto(texto[:MAX_TEXTO])
-        app.escribir("SnaplyAI: the text is in the post text box.")
+        app.escribir("LightSeeAI: the text is in the post text box.")
         app.estado("The text is in the post text box.", CIAN)
 
     def revisar_estado():
@@ -333,7 +333,7 @@ def abrir_ventana(app):
             ventana.after(100, revisar_local)
             return
         if dato[0] == "fin":
-            app.escribir("SnaplyAI: the local AI is ready.")
+            app.escribir("LightSeeAI: the local AI is ready.")
             revisar_estado()
             return
         etiqueta_local.configure(

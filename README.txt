@@ -1,5 +1,7 @@
-SNAPPLYAI
-=========
+LIGHTSEEAI
+==========
+SHOOT · SIGN · SHARE
+
 Publish photos to Instagram.
 
 What it does
@@ -10,22 +12,31 @@ post them to your Instagram account: to the profile or to a story.
 
 How to install
 --------------
-Download the two programs from the Releases page of the project:
-https://github.com/Yok333/SnaplyAI/releases
+Download the two programs from the Releases page of the project on GitHub.
 
-1. Double-click "SnaplyAI-Setup.exe".
+1. Double-click "LightSeeAI-Setup.exe".
 2. Keep "Create a shortcut on the Desktop" if you want one there.
 3. Press "Install". The app goes in your own folder, with no administrator:
-   C:\Users\YourName\AppData\Local\Programs\SnaplyAI
-4. Open SnaplyAI from the Desktop or from the Start menu.
+   C:\Users\YourName\AppData\Local\Programs\LightSeeAI
+4. Open LightSeeAI from the Desktop or from the Start menu.
 
-To remove it, open Windows Settings, then Apps, then SnaplyAI, then Uninstall.
+To remove it, open Windows Settings, then Apps, then LightSeeAI, then Uninstall.
 Windows asks if you also want to delete the saved data.
+
+
+Coming from SnaplyAI
+--------------------
+If you used SnaplyAI, open LightSeeAI once after installing it. It copies your
+old "datos" and "copias" folders, your settings, your Instagram session, your
+photo list, your saved texts and your old backups to the new folder. It checks
+the copy before it removes the old files. If the copy fails, LightSeeAI keeps
+using the old data and shows a clear message. Old SnaplyAI backups in "copias"
+are in "Restore".
 
 
 How to open the app
 -------------------
-Double-click "SnaplyAI.exe" (or the shortcut that the installer makes).
+Double-click "LightSeeAI.exe" (or the shortcut that the installer makes).
 
 You do not need to install Python. The first time, Windows can take a few
 seconds, because the program unpacks itself.
@@ -54,6 +65,29 @@ also keeps the password, and the app fills both boxes when it opens. The
 password is saved encrypted for your Windows user, in the file
 "datos/clave.bin". Another Windows user or another computer cannot read it.
 Clear the box and the password is deleted.
+
+
+First-time setup guide
+----------------------
+The first time you open LightSeeAI, a guide with four steps opens:
+
+1. Connect your account.
+2. Choose your photo folder.
+3. Set the border and the signature.
+4. Plan auto post and notices.
+
+Each step shows what is ready and what is missing. Press "Go to account",
+"Choose folder…", "Edit signature" or "Open auto post" to go to that part of
+the window. Press "Next" and "Back" to move between steps.
+
+Press "Check everything" in any step to see the full list: account, photo
+folder, signature, auto post time and notifications. Each line says "OK",
+"TO DO" or "OPTIONAL" (signature and auto post are optional). "TO DO" lines
+tell you what is missing and where to fix it. Press "Back to steps" to
+return, or "Close" to finish.
+
+To open the guide again later, press "Setup guide" at the top of the window,
+next to the version.
 
 
 Add photos
@@ -151,7 +185,7 @@ Next to "Pause" there is a list: "minute(s)" or "day(s)".
 
 With "day(s)", the next post goes the next day at that hour, and so on.
 The batch needs the app open: you can keep it in the tray. If you close
-SnaplyAI completely, the batch stops and the photos that are left stay in
+LightSeeAI completely, the batch stops and the photos that are left stay in
 the list. "Activity" says when the next one goes, the top of the window
 shows the time that is left, and "Stop" cancels the wait.
 
@@ -221,7 +255,7 @@ for a normal account, use 3 to 5.
 
 The tray, next to the clock
 ----------------------------
-When you press the X, SnaplyAI asks what to do:
+When you press the X, LightSeeAI asks what to do:
 
 - "Keep running in the background": the window hides and the app goes on in
   the tray, next to the clock. The auto post and the folder watch go on.
@@ -232,37 +266,41 @@ The icon of the app stays next to the clock, at the right of the taskbar. If
 Windows hides it, press the small arrow to see it.
 
 - Click the icon (or double-click it) to open the window again.
-- Right-click the icon and choose "Exit" to close SnaplyAI for good.
+- Right-click the icon and choose "Exit" to close LightSeeAI for good.
 
 Under the Backup and Restore buttons there is the box "Minimize to the tray".
 When it is ticked, the minimize button of the window also sends the app to
 the tray.
 
 Next to it there is the box "Start with Windows (minimized to tray)". When it
-is ticked, SnaplyAI opens alone when you start Windows, with the window in
+is ticked, LightSeeAI opens alone when you start Windows, with the window in
 the tray. The auto post and the weekly backup work even if you do not open
-the window. To open SnaplyAI again, click the icon next to the clock.
+the window. To open LightSeeAI again, click the icon next to the clock.
 
-Auto post: one photo on the days you pick
------------------------------------------
-In the PUBLISH block, tick "Auto post", set the hour and tick the days of the
-week. For example, Mon, Wed and Fri, to post about three times a week.
+Auto post: one photo at the times and days you pick
+---------------------------------------------------
+In the PUBLISH block, tick "Auto post". In "Times" write one or more hours,
+separated by commas: for example 9, 14:30, 20. Write 9 for a time from 9:00
+to 9:59 (the minute is always the same for that day and that time), or 14:30
+for an exact time. Tick the days of the week and choose "Auto post to":
+"Feed post" or "Story". For example, Mon, Wed and Fri, to post three times a
+day on those days.
 
-On each ticked day, the app takes the first photo of the watched folder
-("Choose folder", in the PHOTOS block) that was not posted before. It uses
-the text, the border, the signature and the hashtags of the panel, the same
-as "Publish". The photo goes out alone: the review window does not open.
+At each time of each ticked day, the app takes the first photo of the
+watched folder ("Choose folder", in the PHOTOS block) that was not posted
+before. It uses the text, the border, the signature and the hashtags of the
+panel, the same as "Publish". The photo goes out alone: the review window
+does not open.
 
-It posts at the hour you set, with up to 59 minutes of variation, and the
-minute is always the same for that day. It posts one photo at most on each
-ticked day. If the hour passed while the computer was off or asleep, or the
-app was closed, the photo goes out when you open the app or wake the
-computer, as long as it is still the same day. If the watched folder has no
-new photo at that time, the app waits and posts when a new photo appears
-that day; "Activity" says when the folder is empty.
+It posts one photo at each time. If a time passed while the computer was off
+or asleep, or the app was closed, the photo goes out when you open the app
+or wake the computer, as long as it is still the same day. If several times
+passed, it posts only the last one and skips the earlier ones. If the
+watched folder has no new photo at that time, the app waits and posts when a
+new photo appears that day; "Activity" says when the folder is empty.
 
-If the auto post fails (for example, no internet), the day is not marked as
-done. The app shows the failure once, in the red bar and with a Windows
+If the auto post fails (for example, no internet), that time is not marked
+as done. The app shows the failure once, in the red bar and with a Windows
 notification, and tries again every few minutes during that day until the
 photo goes out. If the internet is down when the app opens, the app tries
 the saved session again by itself. "Retry failed" tries at once, and
@@ -271,6 +309,12 @@ the saved session again by itself. "Retry failed" tries at once, and
 The line under the days says when the next auto post is, for example "Next
 auto post: Wed 16 Dec, 10:23". When the time of today arrived and the photo
 is still waiting, it says "Auto post: waiting to post today".
+
+Under the days, "Auto post queue" shows the next four sends, with the day,
+the time, the destination and the state: "next", "scheduled", "waiting" or
+"failed". Select a send and press "Skip selected send" to skip it without
+posting it; if you skip the send of now, the earlier times of today are
+skipped too. The next send goes on as usual.
 
 
 Delete the last post
@@ -358,7 +402,7 @@ photo at the end of the text, for example:
 AI captions inside the app (block 3)
 ------------------------------------
 "AI caption options", at the top right of block 3, writes the text with the
-engine of CaptionAI, now inside SnaplyAI.
+engine of CaptionAI, now inside LightSeeAI.
 
 The options of the AI are in block 3, in the same row as the hashtags:
 the engine, the language of the text, the tone, how many captions and how
@@ -409,7 +453,7 @@ The engines:
 
 The key stays in "datos/ia/config.json" and the history of the captions in
 "datos/ia/history.db": both go in the "Backup". The local model goes in your
-Windows profile. SnaplyAI uses the model of CaptionAI if it is already in this
+Windows profile. LightSeeAI uses the model of CaptionAI if it is already in this
 PC, so you download it only once.
 
 The "Publish" and "Stop" buttons stay fixed at the bottom of the right column,
@@ -422,7 +466,7 @@ Press "Export JPG…", at the bottom of the right column, next to
 "Publish". A small window asks the JPG quality (from 50 to 100; 92 at
 first, and the app remembers it) and lets you tick "Only the marked
 photos" to save just the photos you select in the list. Then choose a
-folder. SnaplyAI saves each photo as a JPG in that folder, with the
+folder. LightSeeAI saves each photo as a JPG in that folder, with the
 border, the signature and the edit of the photo, the same as the post:
 border colour, frame, Polaroid style, background, signature and the
 edit of each photo. The app shows the progress in the status line. A
@@ -480,6 +524,9 @@ bar or with the mouse wheel over them. So you can move the bars of "Adjust & eff
 photo at the same time. If the window is low, the photo gets
 smaller and leaves room for the controls.
 
+LightSeeAI follows the Windows display scale (125 %, 150 %): the text and
+the controls stay sharp, and the window and "Big preview" fit the screen.
+
 
 Adjust & effects (panel)
 ------------------------
@@ -516,6 +563,12 @@ Put the mouse over the controls on the right of "Big preview" and turn
 the wheel to go up or down. You can also drag the thin bar at the right
 of the controls. All the effects and the local retouch are in the panel.
 
+Histogram: under the preset controls there is a small graph of the light
+and the colours of the edited photo, without the border or the signature.
+The line under it warns when lights or shadows are clipped, for example
+"Lights clipped: 2.0%", so you can move the bars to bring them back. It
+changes with the photo and with your edits.
+
 - Straighten: from -15 to +15 degrees. The app turns the photo a little
   and trims the corners.
 - Perspective: from -100 to 100. Corrects tilted lines: a positive
@@ -533,9 +586,10 @@ of the controls. All the effects and the local retouch are in the panel.
   -100 to 100. 0 leaves the photo as it was. Exposure works in steps of
   light: +50 doubles the light of the photo and -50 takes half of it.
   Highlights lowers or raises the very light zones; Whites moves the
-  very lightest zones; Blacks lifts the blacks (matte look) or deepens
-  them; Highlights, Whites, Shadows and Blacks work on a smooth base of
-  the photo, so they do not make halos at the edges; Vibrance raises
+  very lightest zones clearly and leaves the dark zones almost equal;
+  Blacks lifts the blacks (matte look) or deepens them; Highlights,
+  Whites, Shadows and Blacks work on a smooth base of the photo, so they
+  do not make halos at the edges; Vibrance raises
   the muted colours and takes care of the skin tones (it works in
   OkLCh, a colour space where colour changes look even in the whole
   photo); Tint moves the colour between green and magenta; Hue turns all the colours round the
@@ -544,9 +598,10 @@ of the controls. All the effects and the local retouch are in the panel.
   Clarity gives force to textures; Dehaze takes away the grey veil of
   foggy or low-light photos (a negative value adds haze); Colour noise
   (0 to 100) softens the colour specks and keeps the light; Noise
-  reduction (0 to 100) softens the grain of dark photos and keeps the
-  edges. Focus mask, Colour noise and Noise reduction go from 0 to 100
-  and ignore negative values.
+  reduction (0 to 100) softens the grain of noisy photos and keeps the
+  edges; in both, the change grows with the bar and looks the same in the
+  preview and in the post. Focus mask, Colour noise and Noise reduction
+  go from 0 to 100 and ignore negative values.
 - White balance: press "Pick grey on the photo" under the list, then
   click a grey or neutral part of the photo in the preview or in "Big
   preview". The app moves Temperature and Tint to make that part
@@ -556,20 +611,24 @@ of the controls. All the effects and the local retouch are in the panel.
   VHS: from 0 to 100. Light leak puts a
   light in the top right corner; Split tone tints the shadows and the
   lights with the colours of the "Shadows" and "Lights" buttons under
-  the list (blue and orange at first); Tilt-shift blurs the top and
+  its bar (blue and orange at first); Tilt-shift blurs the top and
   the bottom and keeps the centre sharp; Chromatic separates the red
   and blue channels at the edges; Soft focus mixes a blurred bright
   copy; Duotone turns the photo into the two colours of the "Dark"
-  and "Light" buttons (blue and cream at first); Dust & scratches
-  adds specks and lines of an old photo; Color pop keeps only the
+  and "Light" buttons under its bar (blue and cream at first);
+  Dust & scratches
+  adds soft dust specks, short fibres and fine scratched lines of an old
+  photo; the amount grows with the bar and looks the same in the preview
+  and in the post; Color pop keeps only the
   colour of the "Keep" button (red at first) and turns the rest to
   black and white; Prism covers the whole photo with diagonal bands of
   rainbow light; VHS adds sweep lines, colour fringes and noise, like
   an old video.
-  Press the colour buttons under the effect bars to choose your own
-  colours with the Windows colour window (Shadows, Lights, Dark,
-  Light, Keep and Colour). Each photo keeps its colours, and they go
-  with "Apply to all" and the styles.
+  Under the bar of Light leak, Split tone, Duotone and Color pop there
+  are colour buttons (Shadows, Lights, Dark, Light, Keep and Colour).
+  Press a button to choose your own colour with the Windows colour
+  window. Each photo keeps its colours, and they go with "Apply to all"
+  and the styles.
 - Local retouch: "Bokeh" (from 0 to 100) blurs the background around
   the centre and keeps the centre sharp, like a portrait lens.
   "Smooth skin" softens skin tones and keeps the edges. Both work on
@@ -778,7 +837,7 @@ Install it once:
 2. In Lightroom Classic: File > Plug-in Manager > Add. Choose the file
    "Info.lua" in that folder and press Open. Then press Done.
 3. The first time you export, if the plugin does not find the app, it asks
-   you to choose "SnaplyAI.exe". It saves the path for next time.
+   you to choose "LightSeeAI.exe". It saves the path for next time.
 
 Use it:
 
@@ -798,10 +857,10 @@ Open the app with photos already chosen
 ---------------------------------------
 From a terminal:
 
-    "SnaplyAI.exe" "C:\photos\one.jpg" "C:\photos\two.jpg"
+    "LightSeeAI.exe" "C:\photos\one.jpg" "C:\photos\two.jpg"
 
 
-Update SnaplyAI
+Update LightSeeAI
 ---------------
 When there is a newer version on GitHub, the version at the top of the
 window changes (for example "v2.4 → 2.5") and a button "Update to 2.5"
@@ -817,9 +876,9 @@ photos, texts and settings stay in the "datos" folder.
 
 Without a window (for scripts), these commands work the same:
 
-    "SnaplyAI Setup.exe" --quiet
-    "SnaplyAI Setup.exe" --update --dest "C:\Users\you\AppData\Local\Programs\SnaplyAI"
-    "Uninstall SnaplyAI.exe" --uninstall --quiet
+    "LightSeeAI Setup.exe" --quiet
+    "LightSeeAI Setup.exe" --update --dest "C:\Users\you\AppData\Local\Programs\LightSeeAI"
+    "Uninstall LightSeeAI.exe" --uninstall --quiet
 
 Add "--no-desktop" to skip the Desktop shortcut, and "--dest <folder>" to
 install in another folder. Add "--remove-data" to the quiet uninstall to
@@ -833,7 +892,7 @@ window comes to the front, and the second copy closes. This works also when
 the open window is minimized or in the tray. Two copies would watch the same
 folder and could post the same photo twice.
 
-In the tray, SnaplyAI first adds its icon. If the icon cannot be added, the
+In the tray, LightSeeAI first adds its icon. If the icon cannot be added, the
 window stays open.
 
 If you use the Lightroom plugin while the app is open, the second copy gives
@@ -922,7 +981,7 @@ Backup and Restore
 has your account, the session, the hashtag list, the texts and the history of
 posted photos. It also has the password file: keep the file private.
 
-SnaplyAI also makes automatic backups of "datos" in the folder "copias",
+LightSeeAI also makes automatic backups of "datos" in the folder "copias",
 next to "datos". It makes one before each update and one every week. It
 keeps the last 3 and deletes the older ones. The files have the same format
 as "Backup", so "Restore" can put them back. Automatic backups do not include
@@ -933,14 +992,14 @@ says "Automatic backup saved: ..." when a backup is made. If the backup
 before an update fails, the update does not run.
 
 "Restore" shows the automatic backups with their date and size. You can also
-choose another .zip file. Before it restores, SnaplyAI saves a backup of the
+choose another .zip file. Before it restores, LightSeeAI saves a backup of the
 current "datos" folder in "copias", so the restore can be undone. It replaces
 what you have now, and it asks first. Close the app and open it again after a
 restore. Backups contain your session: keep them private.
 
 In the same window you can choose an extra folder for the automatic backups,
 for example a folder that your cloud app copies to another computer, with
-"Choose folder...". After each automatic backup, SnaplyAI copies the .zip to
+"Choose folder...". After each automatic backup, LightSeeAI copies the .zip to
 that folder too and keeps the last 3 copies there. "Activity" says
 "Automatic backup copied to: ..." when it works. If the copy to the extra
 folder fails, the backup in "copias" is still saved and "Activity" shows a
@@ -955,7 +1014,7 @@ and the time. When the file is larger than 1 MB, the app moves it to
 "actividad.old.txt" and starts a new one. This helps when a post fails and
 you want to know why.
 
-If something fails inside the app, SnaplyAI also saves the date, the version,
+If something fails inside the app, LightSeeAI also saves the date, the version,
 the Python version and the details of the failure in "datos/error.log", and
 shows a short message. When the file is larger than 200 KB, the app moves it
 to "error.old.log" and starts a new one. If the app cannot open at all, it
@@ -964,29 +1023,27 @@ shows a message with the path of the file and closes.
 
 On the phone (Android)
 ----------------------
-"Snaply.apk" is the same idea for Android: pick photos, white border,
-signature, text, and a share to Instagram for each photo. Instagram does not
-let another app publish by itself on Android, so the Android app opens the share window
-with the photo and the text, and you press "Publish" in Instagram. Copy the
-file to the phone, open it, allow the install and open Snaply. The steps are in
-"android/README.txt".
+An Android version with the same idea exists separately from this app: pick
+photos, white border, signature, text, and a share to Instagram for each photo.
+Instagram does not let another app publish by itself on Android, so the Android
+app opens the share window with the photo and the text, and you press
+"Publish" in Instagram.
 
 
 Files
 -----
-SnaplyAI Setup.exe        The installer. It copies the program to your user
+LightSeeAI Setup.exe    The installer. It copies the program to your user
                         folder, makes the shortcuts and removes it.
-SnaplyAI.exe              The program, to use it without installing.
+LightSeeAI.exe          The program, to use it without installing.
 README.txt              These instructions.
 LICENSE                 The MIT license of the project.
-logo.png                The logo of the app, with the name SnaplyAI.
+logo.png                The logo of the app, with the name LightSeeAI.
 icono.ico               The icon of the app, in Windows.
 datos/                  Saved user, session, posted photos, hashtags, texts
                         and the activity log. Created when you use it.
-Snaply.apk              The app for Android.
-android/                The Android project, to build the app again.
 integracion_lightroom/  The Lightroom Classic plugin and its steps.
 publicar_instagram.py   The source code (not needed to use the app).
+motor_edicion.py        The photo editing engine (not needed to use the app).
 iniciar.bat             Opens the source code. Needs Python.
 requirements.txt        Libraries for the source code, with fixed versions.
 requirements-build.txt  The same libraries and PyInstaller, to build the .exe.
@@ -996,6 +1053,6 @@ PRUEBA_RELEASE.md       Steps to check an installer before publishing it.
 
 License
 -------
-SnaplyAI is free and open software, under the MIT license. You can read it in
+LightSeeAI is free and open software, under the MIT license. You can read it in
 "LICENSE". You can use it, copy it, change it and sell it, also in your own
 projects. Keep the copyright notice and the license text.

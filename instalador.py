@@ -1,6 +1,6 @@
-"""Instalador y desinstalador de SnaplyAI, para el usuario de Windows.
+"""Instalador y desinstalador de LightSeeAI, para el usuario de Windows.
 
-Un solo programa hace las dos cosas: si se llama «Uninstall SnaplyAI.exe» o
+Un solo programa hace las dos cosas: si se llama «Uninstall LightSeeAI.exe» o
 recibe «--uninstall», quita la app; si no, la instala. No necesita
 administrador: todo va a la carpeta del usuario.
 """
@@ -16,21 +16,56 @@ import tkinter as tk
 import winreg
 from pathlib import Path
 
-APP = "SnaplyAI"
-VERSION = "2.6"
-EXE_APP = "SnaplyAI.exe"
-EXE_QUITAR = "Uninstall SnaplyAI.exe"
+APP = "LightSeeAI"
+LEMA = "SHOOT · SIGN · SHARE"
+VERSION = "2.7"
+EXE_APP = "LightSeeAI.exe"
+EXE_QUITAR = "Uninstall LightSeeAI.exe"
 ARCHIVOS = (
-    "SnaplyAI.exe", "icono.ico", "logo.png", "README.txt"
+    "LightSeeAI.exe", "icono.ico", "logo.png", "README.txt"
 )
 CLAVE_DESINSTALACION = (
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\LightSeeAI"
+)
+# Nombres de la version anterior, solo para reemplazarla y migrar sus datos.
+APP_ANTERIOR = "SnaplyAI"
+EXE_APP_ANTERIOR = "SnaplyAI.exe"
+EXE_QUITAR_ANTERIOR = "Uninstall SnaplyAI.exe"
+CLAVE_ANTERIOR = (
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SnaplyAI"
 )
-FONDO = "#07070f"
-TARJETA = "#0d1330"
-TEXTO = "#eef1ff"
-TEXTO_SUAVE = "#8b93c4"
-ACENTO = "#ff2e88"
+ARCHIVOS_APP_ANTERIOR = (
+    EXE_APP_ANTERIOR, EXE_QUITAR_ANTERIOR, "SnaplyAI Setup.exe",
+    "SnaplyAI-Setup.exe", "icono.ico", "logo.png", "README.txt",
+)
+RUN_CLAVE = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NOMBRE = APP
+RUN_NOMBRE_ANTERIOR = APP_ANTERIOR
+MARCADOR_ORIGEN = "origen_anterior.txt"
+FONDO = "#05070f"
+TARJETA = "#0a1424"
+TEXTO = "#eef7fb"
+TEXTO_SUAVE = "#8aa8c4"
+ACENTO = "#1db9dd"
+ACENTO_CLARO = "#5cd8f0"
+ACENTO_TEXTO = "#04111c"
+CIAN = "#22d3ee"
+
+
+def activar_dpi():
+    """Pide a Windows la escala real, para que la ventana no salga borrosa."""
+    if sys.platform != "win32":
+        return False
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        return True
+    except (AttributeError, OSError):
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+        return True
+    except (AttributeError, OSError):
+        return False
 
 
 def carpeta_origen():
@@ -42,6 +77,12 @@ def carpeta_app():
     """Donde se instala: la carpeta del usuario, sin administrador."""
     base = os.environ.get("LOCALAPPDATA") or str(Path.home())
     return Path(base) / "Programs" / APP
+
+
+def carpeta_app_anterior():
+    """Carpeta donde se instalaba SnaplyAI, la version anterior."""
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / "Programs" / APP_ANTERIOR
 
 
 def carpeta_inicio():
@@ -69,7 +110,7 @@ def crear_acceso(destino, exe):
         f"$s.TargetPath = '{exe}'\n"
         f"$s.WorkingDirectory = '{exe.parent}'\n"
         f"$s.IconLocation = '{exe},0'\n"
-        f"$s.Description = '{APP}'\n"
+        f"$s.Description = '{APP} — {LEMA}'\n"
         "$s.Save()\n"
     )
     try:
@@ -83,7 +124,7 @@ def crear_acceso(destino, exe):
 
 
 def registrar(destino, exe):
-    """Pone SnaplyAI en la lista de programas de Windows, con su quitar."""
+    """Pone LightSeeAI en la lista de programas de Windows, con su quitar."""
     quitar = destino / EXE_QUITAR
     tamano = sum(
         archivo.stat().st_size for archivo in destino.glob("*")
@@ -106,20 +147,183 @@ def registrar(destino, exe):
             winreg.SetValueEx(clave, nombre, 0, tipo, valor)
 
 
+def _quitar_claves(*claves):
+    for clave in claves:
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, clave)
+        except OSError:
+            pass
+
+
 def quitar_registro():
-    try:
-        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, CLAVE_DESINSTALACION)
-    except FileNotFoundError:
-        pass
+    """Quita la entrada de LightSeeAI y la de SnaplyAI de Windows."""
+    _quitar_claves(CLAVE_DESINSTALACION, CLAVE_ANTERIOR)
+
+
+def quitar_registro_anterior():
+    _quitar_claves(CLAVE_ANTERIOR)
+
+
+def _quitar_accesos_de(*nombres):
+    for nombre in nombres:
+        for ruta in (carpeta_inicio() / f"{nombre}.lnk",
+                     carpeta_escritorio() / f"{nombre}.lnk"):
+            try:
+                ruta.unlink()
+            except OSError:
+                pass
 
 
 def quitar_accesos():
-    for ruta in (carpeta_inicio() / f"{APP}.lnk",
-                 carpeta_escritorio() / f"{APP}.lnk"):
+    """Quita los accesos nuevos y los viejos de SnaplyAI."""
+    _quitar_accesos_de(APP, APP_ANTERIOR)
+
+
+def quitar_accesos_anteriores():
+    _quitar_accesos_de(APP_ANTERIOR)
+
+
+def _carpeta_anterior_registro():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CLAVE_ANTERIOR) as clave:
+            valor, _tipo = winreg.QueryValueEx(clave, "InstallLocation")
+    except OSError:
+        return None
+    texto = str(valor or "").strip()
+    return Path(texto) if texto else None
+
+
+def limpiar_instalacion_anterior(destino):
+    """Quita los programas y accesos de SnaplyAI y deja sus datos para migrar.
+
+    Devuelve las carpetas viejas que conservan datos del usuario. Si el destino
+    no es la carpeta normal de LightSeeAI (por ejemplo, en las pruebas), no
+    toca ninguna instalacion anterior.
+    """
+    try:
+        normal_nuevo = Path(destino).resolve()
+        normal_app = carpeta_app().resolve()
+    except OSError:
+        normal_nuevo = Path(destino)
+        normal_app = carpeta_app()
+    if normal_nuevo != normal_app:
+        return []
+    candidatas = []
+    vistas = set()
+    for ruta in (carpeta_app_anterior(), _carpeta_anterior_registro()):
+        if ruta is None:
+            continue
         try:
-            ruta.unlink()
+            normal = ruta.resolve()
         except OSError:
-            pass
+            normal = ruta
+        clave = str(normal).lower()
+        if clave in vistas or normal == normal_nuevo:
+            continue
+        vistas.add(clave)
+        candidatas.append(normal)
+    con_datos = []
+    for carpeta in candidatas:
+        if not carpeta.is_dir():
+            continue
+        for nombre in ARCHIVOS_APP_ANTERIOR:
+            archivo = carpeta / nombre
+            try:
+                if archivo.is_file():
+                    archivo.unlink()
+            except OSError:
+                pass
+        try:
+            restos = list(carpeta.iterdir())
+        except OSError:
+            restos = [carpeta]
+        if not restos:
+            try:
+                carpeta.rmdir()
+            except OSError:
+                pass
+        else:
+            con_datos.append(carpeta)
+    quitar_accesos_anteriores()
+    quitar_registro_anterior()
+    marcador = Path(destino) / MARCADOR_ORIGEN
+    try:
+        if con_datos:
+            marcador.write_text(str(con_datos[0]), encoding="utf-8")
+        elif marcador.exists():
+            marcador.unlink()
+    except OSError:
+        pass
+    return con_datos
+
+
+def migrar_inicio_windows(exe=None):
+    """Pasa el arranque con Windows de SnaplyAI al nombre nuevo."""
+    exe = Path(exe) if exe is not None else carpeta_app() / EXE_APP
+    comando = f'"{exe.resolve()}" --tray'
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, RUN_CLAVE, 0,
+            winreg.KEY_READ | winreg.KEY_SET_VALUE,
+        ) as clave:
+            try:
+                viejo, _tipo = winreg.QueryValueEx(clave, RUN_NOMBRE_ANTERIOR)
+            except OSError:
+                viejo = None
+            try:
+                nuevo, _tipo = winreg.QueryValueEx(clave, RUN_NOMBRE)
+            except OSError:
+                nuevo = None
+            if viejo is not None or nuevo is not None:
+                winreg.SetValueEx(clave, RUN_NOMBRE, 0, winreg.REG_SZ, comando)
+            if viejo is not None:
+                winreg.DeleteValue(clave, RUN_NOMBRE_ANTERIOR)
+    except OSError:
+        return False
+    return True
+
+
+def quitar_inicio_windows(destino=None):
+    """Quita el arranque con Windows que apunta a esta instalacion."""
+    try:
+        normal = carpeta_app().resolve()
+    except OSError:
+        normal = carpeta_app()
+    if destino is None:
+        es_instalacion_normal = True
+        carpeta = None
+    else:
+        try:
+            carpeta = Path(destino).resolve()
+        except OSError:
+            carpeta = Path(destino)
+        es_instalacion_normal = carpeta == normal
+    texto_carpeta = str(carpeta).lower() if carpeta is not None else None
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, RUN_CLAVE, 0,
+            winreg.KEY_READ | winreg.KEY_SET_VALUE,
+        ) as clave:
+            for nombre in (RUN_NOMBRE, RUN_NOMBRE_ANTERIOR):
+                try:
+                    valor, _tipo = winreg.QueryValueEx(clave, nombre)
+                except OSError:
+                    continue
+                texto = str(valor).lower()
+                if nombre == RUN_NOMBRE_ANTERIOR:
+                    borrar = es_instalacion_normal or (
+                        texto_carpeta is not None and texto_carpeta in texto
+                    )
+                else:
+                    borrar = texto_carpeta is None or texto_carpeta in texto
+                if borrar:
+                    try:
+                        winreg.DeleteValue(clave, nombre)
+                    except OSError:
+                        pass
+    except OSError:
+        return False
+    return True
 
 
 def instalar(destino, acceso_escritorio):
@@ -137,10 +341,12 @@ def instalar(destino, acceso_escritorio):
         raise OSError(f"The app is not in the setup: {EXE_APP}")
     if getattr(sys, "frozen", False):
         shutil.copy2(Path(sys.executable), destino / EXE_QUITAR)
+    limpiar_instalacion_anterior(destino)
     crear_acceso(carpeta_inicio() / f"{APP}.lnk", exe)
     if acceso_escritorio:
         crear_acceso(carpeta_escritorio() / f"{APP}.lnk", exe)
     registrar(destino, exe)
+    migrar_inicio_windows(exe)
     return f"{copiados} file(s) copied to {destino}"
 
 
@@ -206,7 +412,7 @@ def limpiar_carpeta(destino, conservar_datos=False):
     if not getattr(sys, "frozen", False):
         _limpiar_una_vez(destino, conservar_datos)
         return
-    copia = Path(tempfile.gettempdir()) / "snaply_limpiar.exe"
+    copia = Path(tempfile.gettempdir()) / "lightseeai_limpiar.exe"
     try:
         shutil.copy2(Path(sys.executable), copia)
         argumentos = [str(copia), "--limpiar", str(destino)]
@@ -263,6 +469,10 @@ class Ventana:
             )
             tk.Label(marco, image=self._imagen, bg=TARJETA).pack(anchor="w")
         tk.Label(
+            marco, text=LEMA, bg=TARJETA, fg=CIAN,
+            font=("Segoe UI", 9, "bold"), anchor="w",
+        ).pack(anchor="w", pady=(6, 0))
+        tk.Label(
             marco,
             text=f"Remove {APP} from this PC" if self.quitar
             else f"Install {APP} for this user",
@@ -299,14 +509,14 @@ class Ventana:
         botones.pack(fill="x", pady=(14, 0))
         self.boton = tk.Button(
             botones, text="Remove" if self.quitar else "Install",
-            command=self._hacer, bg=ACENTO, fg="#ffffff", bd=0,
-            activebackground="#ff5ea3", activeforeground="#ffffff",
+            command=self._hacer, bg=ACENTO, fg=ACENTO_TEXTO, bd=0,
+            activebackground=ACENTO_CLARO, activeforeground=ACENTO_TEXTO,
             font=("Segoe UI", 10, "bold"), padx=18, pady=6, cursor="hand2",
         )
         self.boton.pack(side="right")
         self.boton_abrir = tk.Button(
-            botones, text=f"Open {APP}", command=self._abrir, bg="#1b2350",
-            fg=TEXTO, bd=0, activebackground="#2a3166", activeforeground=TEXTO,
+            botones, text=f"Open {APP}", command=self._abrir, bg="#16324d",
+            fg=TEXTO, bd=0, activebackground="#1d4563", activeforeground=TEXTO,
             font=("Segoe UI", 10), padx=14, pady=6, cursor="hand2",
             state="disabled",
         )
@@ -332,6 +542,7 @@ class Ventana:
         propio = Path(sys.executable) if getattr(sys, "frozen", False) else None
         quitar_accesos()
         quitar_registro()
+        quitar_inicio_windows(self.destino)
         borrar_datos = bool(self.var_extra.get())
         quitar_archivos(self.destino, borrar_datos, propio)
         self.estado.configure(text=f"{APP} is removed.")
@@ -350,7 +561,7 @@ class Ventana:
 
 
 def app_abierta():
-    """True si SnaplyAI está corriendo en este usuario."""
+    """True si LightSeeAI está corriendo en este usuario."""
     try:
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel32.OpenMutexW.restype = ctypes.c_void_p
@@ -358,13 +569,14 @@ def app_abierta():
             ctypes.c_uint, ctypes.c_int, ctypes.c_wchar_p
         ]
         kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-        handle = kernel32.OpenMutexW(0x00100000, 0, "Local\\SnaplyAI")
+        for nombre in ("Local\\LightSeeAI", "Local\\SnaplyAI"):
+            handle = kernel32.OpenMutexW(0x00100000, 0, nombre)
+            if handle:
+                kernel32.CloseHandle(handle)
+                return True
+        return False
     except (OSError, AttributeError):
         return False
-    if not handle:
-        return False
-    kernel32.CloseHandle(handle)
-    return True
 
 
 def esperar_cierre_app(segundos=20):
@@ -394,13 +606,13 @@ def actualizar_silencioso(destino=None):
     try:
         instalar(destino, acceso_escritorio=False)
     except OSError as error:
-        aviso("SnaplyAI update", f"Could not install the update: {error}", True)
+        aviso("LightSeeAI update", f"Could not install the update: {error}", True)
         return 1
     exe = destino / EXE_APP
     try:
         subprocess.Popen([str(exe)], cwd=str(destino))
     except OSError as error:
-        aviso("SnaplyAI update", f"Could not open {APP}: {error}", True)
+        aviso("LightSeeAI update", f"Could not open {APP}: {error}", True)
         return 1
     return 0
 
@@ -428,7 +640,7 @@ def instalar_silencioso(destino=None, acceso_escritorio=True):
     try:
         instalar(destino, acceso_escritorio)
     except OSError as error:
-        aviso("SnaplyAI setup", f"Could not install SnaplyAI: {error}", True)
+        aviso("LightSeeAI setup", f"Could not install LightSeeAI: {error}", True)
         return 1
     return 0
 
@@ -439,17 +651,19 @@ def desinstalar_silencioso(destino=None, borrar_datos=False):
     propio = Path(sys.executable) if getattr(sys, "frozen", False) else None
     quitar_accesos()
     quitar_registro()
+    quitar_inicio_windows(destino)
     try:
         if destino.exists():
             quitar_archivos(destino, borrar_datos, propio)
         limpiar_carpeta(destino, not borrar_datos)
     except OSError as error:
-        aviso("Remove SnaplyAI", f"Could not remove SnaplyAI: {error}", True)
+        aviso("Remove LightSeeAI", f"Could not remove LightSeeAI: {error}", True)
         return 1
     return 0
 
 
 def main():
+    activar_dpi()
     argumentos = [str(arg).lower() for arg in sys.argv[1:]]
     if "--limpiar" in sys.argv:
         indice = sys.argv.index("--limpiar") + 1

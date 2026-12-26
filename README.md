@@ -1,26 +1,36 @@
-# SnaplyAI
+# LightSeeAI
+
+**SHOOT · SIGN · SHARE**
 
 Publish photos to Instagram from Windows, with a white border and your signature.
 
-<p align="center"><img src="logo.png" alt="SnaplyAI" width="320"></p>
+<p align="center"><img src="logo.png" alt="LightSeeAI — SHOOT · SIGN · SHARE" width="320"></p>
 
-<p align="center"><img src="screenshot.png" alt="The SnaplyAI window, with three photos, the white border and the signature" width="820"></p>
+<p align="center"><img src="screenshot.png" alt="The LightSeeAI window, with three photos, the white border and the signature" width="820"></p>
 
-<p align="center"><i>The SnaplyAI window: your photos, the preview with the white border
+<p align="center"><i>The LightSeeAI window: your photos, the preview with the white border
 and the signature, the text of the post, and the publish options.</i></p>
 
-Current version: **2.6**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
+Current version: **2.7**. See [CHANGELOG.md](CHANGELOG.md). The app shows its
 version at the top of the window, and tells you when a newer one is on GitHub.
 
 ## Download and install
 
-1. Open the [latest release](https://github.com/Yok333/SnaplyAI/releases/latest).
-2. Download **`SnaplyAI-Setup.exe`**.
+1. Open the [latest release](../../releases/latest).
+2. Download **`LightSeeAI-Setup.exe`**.
 3. Run it and press **Install**. The app goes in your own folder, with no
-   administrator: `C:\Users\YourName\AppData\Local\Programs\SnaplyAI`.
-4. Open **SnaplyAI** from the Start menu or from the Desktop.
+   administrator: `C:\Users\YourName\AppData\Local\Programs\LightSeeAI`.
+4. Open **LightSeeAI** from the Start menu or from the Desktop.
 
-**`SnaplyAI.exe`**, in the same release, runs the app without installing it.
+**`LightSeeAI.exe`**, in the same release, runs the app without installing it.
+
+### Coming from SnaplyAI
+
+If you used SnaplyAI, LightSeeAI moves your saved settings, Instagram session,
+photo list, texts and backups to the new folder automatically when you open it
+for the first time. It checks every copied file before it removes the old ones.
+If the copy fails, LightSeeAI keeps working with the old data and shows a clear
+message. Old SnaplyAI backups in `copias` appear in "Restore".
 
 ### Windows says "Windows protected your PC"
 
@@ -31,28 +41,36 @@ new programs that few people have downloaded yet.
 ### What you need
 
 - Windows 10 or Windows 11.
-- Your own Instagram account. SnaplyAI logs in as you, like other desktop tools,
+- Your own Instagram account. LightSeeAI logs in as you, like other desktop tools,
   so Instagram can ask you to confirm the login the first time.
 
 ## What it does
 
+- First-time setup guide: when LightSeeAI opens for the first time, a guide
+  with four steps (account, photo folder, signature, auto post and notices)
+  opens. Press "Check everything" to see what is ready, what is missing and
+  what is optional. Open the guide again later with "Setup guide" at the
+  top of the window.
 - Pick one or many photos from your computer, also the HEIC and HEIF photos
-  of an iPhone: SnaplyAI turns them into JPG when you add them.
+  of an iPhone: LightSeeAI turns them into JPG when you add them.
 - Make each photo square with a white border, as the Instagram feed shows it.
 - Write your name in a corner of every photo, as a signature.
-- Write the text of the post, with hashtags. SnaplyAI counts the 2200 characters.
-- Write the caption with AI: SnaplyAI reads the photo and gives you captions
+- Write the text of the post, with hashtags. LightSeeAI counts the 2200 characters.
+- Write the caption with AI: LightSeeAI reads the photo and gives you captions
   and hashtags, with a small offline model, with the measured demo engine or
   with any OpenAI-compatible API. Press the caption and it goes to the text box.
 - Publish to your profile or to your stories, one photo after another, with a
   pause between them.
-- Auto post: tick the days of the week and an hour, and SnaplyAI posts one
-  photo from the watched folder on each of those days, by itself. If the
-  computer was off or asleep at that hour, it posts when the app opens or
-  the computer wakes, as long as it is still the same day. If the post
-  fails, it tries again later that day.
+- Auto post: tick the days of the week and write one or more times (for
+  example `9, 14:30, 20`), choose Feed or Story, and LightSeeAI posts one
+  photo from the watched folder at each time, by itself. If the computer
+  was off or asleep at a time, it posts when the app opens or the computer
+  wakes, as long as it is still the same day; if several times passed, it
+  posts only the last one. If the post fails, it tries again later that
+  day. The queue of next sends is visible under the days, with a button to
+  skip one send without posting it.
 - One photo, one carousel or one story each day: choose "day(s)" next to
-  Pause and the hour. SnaplyAI posts one thing a day from the list.
+  Pause and the hour. LightSeeAI posts one thing a day from the list.
 - Add folder: put every photo of a folder in the list with one click.
 - Photo list with thumbnails: each photo shows a small picture next to its
   name. Drag photos from Windows and drop them on the list or on the
@@ -65,18 +83,18 @@ new programs that few people have downloaded yet.
   the right column, next to "Publish". First choose the JPG quality
   (50 to 100, 92 at first) and, if you marked photos in the list, tick
   "Only the marked photos" to save just those. Then choose a folder.
-  SnaplyAI saves each photo as a JPG with the border, the signature
+  LightSeeAI saves each photo as a JPG with the border, the signature
   and the edit, the same as the post. If a photo with the same name is
   already in the folder, it adds `_1`, `_2` and so on. The app
   remembers the quality for the next time.
 - Update from the app: when a newer version is on GitHub, a button "Update to
   X" next to the version downloads and installs it, and opens the new
-  version. Before it runs the installer, SnaplyAI checks its SHA256 against
+  version. Before it runs the installer, LightSeeAI checks its SHA256 against
   the hash published in the release.
-- If a post fails (no internet or session expired), SnaplyAI shows a Windows
+- If a post fails (no internet or session expired), LightSeeAI shows a Windows
   notification and a red bar in the window, with "Retry failed" and
   "Dismiss".
-- The tray, next to the clock: when you close the window, SnaplyAI asks if
+- The tray, next to the clock: when you close the window, LightSeeAI asks if
   it closes completely or keeps running in the background, with the auto
   post and the folder watch on.
 - Creative filters in the preview: a "Filter" list gives the photo a new
@@ -110,11 +128,14 @@ new programs that few people have downloaded yet.
   copy of the current data first, and is safe to undo.
 - Error log: if something fails, the app saves the details (date, version,
   Python version and trace) in `datos/error.log` and shows a short message.
+- Sharp on scaled screens: LightSeeAI follows the Windows display scale
+  (125 %, 150 %), so the text and the controls stay sharp and the main
+  window and "Big preview" fit the screen.
 - "Start with Windows (minimized to tray)", so the auto post and the
   weekly backup work even when the window is closed.
-- Lightroom Classic plugin, to send the selected photo to SnaplyAI.
+- Lightroom Classic plugin, to send the selected photo to LightSeeAI.
 
-Your user and your password go only to Instagram. SnaplyAI saves the session and,
+Your user and your password go only to Instagram. LightSeeAI saves the session and,
 if you tick the box, the password in your computer, in the `datos` folder, with
 the Windows encryption. Nothing goes to another server.
 
@@ -129,7 +150,7 @@ photo in the list. The window writes captions and hashtags for that photo:
 - **API** uses any OpenAI-compatible address with your key.
 
 **Many photos at once.** Tick **AI text for each photo**, in the post text
-block, and press **Write all with AI**. SnaplyAI writes a text for each photo
+block, and press **Write all with AI**. LightSeeAI writes a text for each photo
 in the list, with the progress in the activity line, and **Stop AI text**
 stops it. Use **One photo per post** to publish each photo with its own
 text. **Text for each photo** shows the texts and lets you change them.
@@ -189,6 +210,11 @@ photo keeps its changes. The panel has:
   set the filter (**B&W** or **Noir**) and the black and white mix. Each
   photo keeps its own preset; **Reset** turns it off and **Before /
   After** (or holding **B**) shows the photo without it.
+- **Histogram**: a graph under **Intensity** shows the light and the
+  colours of the edited photo, without the border or the signature. The
+  line under it warns when lights or shadows are clipped (for example,
+  "Lights clipped: 2.0%" or "Shadows clipped: 1.0%"), so you can bring
+  them back with the bars. It follows the photo while you edit.
 - **Straighten**: from -15° to +15°.
 - **Perspective**: from -100 to 100. Corrects tilted lines: a
   positive value makes the top wider; a negative value makes the
@@ -206,9 +232,10 @@ photo keeps its changes. The panel has:
   -100 to 100. 0 leaves the photo as it was. **Exposure** works in steps
   of light: +50 doubles the light and -50 takes half of it;
   **Highlights** lowers or raises the very light zones; **Whites**
-  moves the very lightest zones; **Blacks** lifts the blacks (matte
-  look) or deepens them; Highlights, Whites, Shadows and Blacks work on
-  a smooth base of the photo, so they do not make halos at the edges;
+  moves the very lightest zones clearly and leaves the dark zones almost
+  equal; **Blacks** lifts the blacks (matte look) or deepens them;
+  Highlights, Whites, Shadows and Blacks work on a smooth base of the
+  photo, so they do not make halos at the edges;
   **Vibrance** raises the muted colours and takes care of the skin (it
   works in OkLCh, a colour space where colour changes look even in the
   whole photo); **Tint** moves the colour between green and magenta; **Hue** turns all
@@ -217,34 +244,39 @@ photo keeps its changes. The panel has:
   and leaves the flat zones out; **Clarity** gives force to textures
   (local contrast); **Dehaze** takes away the grey veil of foggy or
   low-light photos (a negative value adds haze); **Colour noise** (0 to
-  100) softens the colour specks and keeps the light; **Noise
-  reduction** (0 to 100) softens the grain of dark photos and keeps the
-  edges. Focus mask, Colour noise and Noise reduction go from 0 to 100
-  and ignore negative values.
+  100) softens the colour specks and keeps the light; **Noise reduction**
+  (0 to 100) softens the grain of noisy photos and keeps the edges; in
+  both, the change grows with the bar and looks the same in the preview
+  and in the post. Focus mask, Colour noise and Noise reduction go from
+  0 to 100 and ignore negative values.
 - **Vignette, Grain, Glow, Light leak, Split tone, Tilt-shift,
   Chromatic, Soft focus, Duotone, Dust & scratches, Color pop, Prism,
   VHS**: from 0 to 100. **Light leak**
   puts a light in the top right corner; **Split tone** tints the
   shadows and the lights with the colours of the **Shadows** and
-  **Lights** buttons under the list (blue and orange at first);
+  **Lights** buttons under its bar (blue and orange at first);
   **Tilt-shift** blurs the top and the bottom and keeps the centre
   sharp; **Chromatic** separates the red and blue channels at the
   edges; **Soft focus** mixes a blurred bright copy (Orton effect);
   **Duotone** turns the photo into the two colours of the **Dark** and
-  **Light** buttons (blue and cream at first); **Dust & scratches**
-  adds specks and lines of an old photo; **Color pop** keeps only the
+  **Light** buttons under its bar (blue and cream at first);
+  **Dust & scratches**
+  adds soft dust specks, short fibres and fine scratched lines of an old
+  photo; the amount grows with the bar and looks the same in the preview
+  and in the post; **Color pop** keeps only the
   colour of the **Keep** button (red at first) and turns the rest to
   black and white; **Prism** covers the whole photo with diagonal
   bands of rainbow light; **VHS** adds sweep lines, colour fringes
   and noise, like an old video.
-- **Effect colours**: press the colour buttons under the effect bars
-  — **Shadows** and **Lights** for Split tone, **Dark** and **Light**
-  for Duotone, **Keep** for Color pop, **Colour** for Light leak — and
-  choose your own colours with the Windows colour window. Each photo
-  keeps its colours, and they go with **Apply to all** and the styles.
+- **Effect colours**: Light leak, Split tone, Duotone and Color pop show
+  their colour buttons under their own bar — **Shadows** and **Lights**
+  for Split tone, **Dark** and **Light** for Duotone, **Keep** for Color
+  pop, **Colour** for Light leak. Press a button and choose your own
+  colour with the Windows colour window. Each photo keeps its colours,
+  and they go with **Apply to all** and the styles.
 - **White balance**: press **Pick grey on the photo** and click a grey
   or neutral area of the photo in the preview or in **Big preview**.
-  SnaplyAI moves **Temperature** and **Tint** to make that area
+  LightSeeAI moves **Temperature** and **Tint** to make that area
   neutral. Press the button again to turn the eyedropper off.
 - **Colour mixer**: choose one of the 8 colours (**Red, Orange, Yellow,
   Green, Aqua, Blue, Purple, Magenta**) and move **Hue**,
@@ -329,7 +361,7 @@ The image goes in the corner you chose instead of the text, with the
 same Position, Size and Opacity.
 
 The captions and the key stay in the `datos` folder, in `datos/ia`. The old
-app, CaptionAI, wrote these captions: SnaplyAI has it inside.
+app, CaptionAI, wrote these captions: LightSeeAI has it inside.
 
 ## Build it yourself
 
@@ -350,7 +382,8 @@ Run the fixed tests with `python pruebas.py`. They run on Python 3.12 and
 
 Before publishing an installer, run the release smoke test in a clean
 Windows account or a virtual machine: `humo_release.ps1` (see
-[PRUEBA_RELEASE.md](PRUEBA_RELEASE.md)).
+[PRUEBA_RELEASE.md](PRUEBA_RELEASE.md)). On a tag, GitHub Actions runs the
+same test with the installer it just built, before it publishes the release.
 
 ## License
 

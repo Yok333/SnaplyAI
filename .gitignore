@@ -20,7 +20,7 @@ __pycache__/
 # La app de Android todavía no está en este repositorio.
 # Quita estas dos líneas cuando quieras subirla.
 android/
-Snaply.apk
+LightSeeAI.apk
 
 # Cosas de Windows
 Thumbs.db
