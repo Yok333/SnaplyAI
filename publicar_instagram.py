@@ -297,7 +297,7 @@ COLOR_FALLO = "#ff8a80"
 FONDO_FALLO = "#2a1420"
 AUMID = "SnaplyAI.Desktop"
 
-VERSION = "2.5"
+VERSION = "2.6"
 URL_WEB = "https://github.com/Yok333/SnaplyAI"
 URL_RELEASES = URL_WEB + "/releases"
 URL_ULTIMA_VERSION = "https://api.github.com/repos/Yok333/SnaplyAI/releases/latest"

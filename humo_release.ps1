@@ -203,7 +203,7 @@ Ok "the app closed"
 $codigo = Invoke-Setup $Quitar "--uninstall --quiet"
 if ($codigo -ne 0) { Fail "quiet uninstall exit code: $codigo" }
 $limite = (Get-Date).AddSeconds(40)
-while ((Get-Date) -lt $limite -and (Test-Path $Exe)) {
+while ((Get-Date) -lt $limite -and ((Test-Path $Exe) -or (Test-Path $Quitar))) {
     Start-Sleep -Milliseconds 500
 }
 if (Test-Path $Exe) { Fail "the uninstaller did not remove SnaplyAI.exe" }

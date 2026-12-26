@@ -3,7 +3,7 @@
 What changed in each version of SnaplyAI. The app shows its version at the top
 of the window.
 
-## Unreleased
+## 2.6 — 2026-12-26
 
 - Versions: the libraries in requirements.txt, and PyInstaller in the new
   requirements-build.txt, are fixed to exact versions. The fixed tests run
