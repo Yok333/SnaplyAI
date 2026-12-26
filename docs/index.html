@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LightSeeAI — SHOOT · SIGN · SHARE</title>
+  <meta name="description" content="Publish photos to Instagram from Windows, with a white border and your signature.">
+  <link rel="icon" type="image/png" href="logo.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #05070f;
+      --card: #0a1424;
+      --card-alt: #0f1e33;
+      --line: #1d3d59;
+      --text: #eef7fb;
+      --muted: #8aa8c4;
+      --accent: #1db9dd;
+      --accent-hover: #5cd8f0;
+      --accent-ink: #04111c;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.6;
+      color: var(--text);
+      background:
+        radial-gradient(1100px 620px at 50% -120px, #12314a 0%, transparent 70%),
+        var(--bg);
+    }
+    a { color: var(--accent-hover); }
+    a:hover { color: var(--text); }
+    code {
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 0.92em;
+      color: var(--text);
+      background: var(--card-alt);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      padding: 1px 6px;
+    }
+    .wrap { width: min(1040px, calc(100% - 40px)); margin: 0 auto; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; overflow: hidden;
+      clip: rect(0 0 0 0); white-space: nowrap;
+    }
+    .bar {
+      border-bottom: 1px solid rgba(29, 61, 89, 0.6);
+      background: rgba(5, 7, 15, 0.75);
+      backdrop-filter: blur(8px);
+      position: sticky; top: 0; z-index: 5;
+    }
+    .bar-in {
+      display: flex; align-items: center; justify-content: space-between;
+      min-height: 58px; gap: 16px;
+    }
+    .brand { font-weight: 700; letter-spacing: 0.04em; color: var(--text); }
+    nav { display: flex; gap: 22px; font-size: 0.95rem; }
+    nav a { color: var(--muted); text-decoration: none; }
+    nav a:hover { color: var(--accent-hover); }
+    .hero { text-align: center; padding: 46px 0 26px; }
+    .logo { width: min(430px, 82vw); height: auto; display: block; margin: 0 auto 14px; }
+    .lead {
+      font-size: clamp(1.1rem, 2.2vw, 1.35rem);
+      color: var(--text); max-width: 640px; margin: 0 auto 26px;
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+    .btn {
+      display: inline-block; padding: 13px 24px; border-radius: 10px;
+      font-weight: 700; text-decoration: none; border: 1px solid transparent;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn.primary { background: var(--accent); color: var(--accent-ink); }
+    .btn.primary:hover { background: var(--accent-hover); color: var(--accent-ink); }
+    .btn.ghost { background: var(--card); color: var(--text); border-color: var(--line); }
+    .btn.ghost:hover { border-color: var(--accent); color: var(--text); }
+    .meta { color: var(--muted); font-size: 0.9rem; margin: 18px 0 0; }
+    .shot {
+      margin: 26px 0 54px; padding: 10px; border-radius: 16px;
+      background: linear-gradient(180deg, var(--card-alt), var(--card));
+      border: 1px solid var(--line);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+    }
+    .shot img {
+      display: block; width: 100%; height: auto; border-radius: 10px;
+      border: 1px solid rgba(29, 61, 89, 0.7);
+    }
+    .shot figcaption {
+      color: var(--muted); font-size: 0.86rem; text-align: center;
+      padding: 12px 12px 4px; margin: 0;
+    }
+    section { scroll-margin-top: 74px; }
+    h2 { font-size: clamp(1.35rem, 2.6vw, 1.7rem); margin: 0 0 18px; }
+    .steps { margin-bottom: 54px; }
+    .steps ol {
+      list-style: none; counter-reset: paso; margin: 0; padding: 0;
+      display: grid; gap: 14px;
+    }
+    .steps li {
+      counter-increment: paso; position: relative;
+      background: var(--card); border: 1px solid var(--line);
+      border-radius: 12px; padding: 18px 20px 18px 68px;
+    }
+    .steps li::before {
+      content: counter(paso);
+      position: absolute; left: 18px; top: 17px;
+      width: 34px; height: 34px; border-radius: 50%;
+      display: grid; place-items: center;
+      background: var(--accent); color: var(--accent-ink);
+      font-weight: 800;
+    }
+    .steps li strong { color: var(--text); }
+    .steps li em { color: var(--muted); }
+    .note {
+      margin-top: 18px; background: rgba(10, 20, 36, 0.75);
+      border: 1px solid var(--line); border-left: 3px solid var(--accent);
+      border-radius: 10px; padding: 14px 20px;
+    }
+    .note p { margin: 8px 0; color: var(--muted); font-size: 0.94rem; }
+    .note strong { color: var(--text); }
+    .note em { color: var(--accent-hover); font-style: normal; }
+    .features { margin-bottom: 46px; }
+    .grid { display: grid; gap: 14px; grid-template-columns: repeat(2, 1fr); }
+    .grid article {
+      background: var(--card); border: 1px solid var(--line);
+      border-radius: 12px; padding: 18px 20px;
+    }
+    .grid h3 { margin: 0 0 6px; font-size: 1.02rem; color: var(--accent-hover); }
+    .grid p { margin: 0; color: var(--muted); font-size: 0.94rem; }
+    footer {
+      border-top: 1px solid rgba(29, 61, 89, 0.6);
+      padding: 22px 0 30px; color: var(--muted); font-size: 0.88rem;
+    }
+    .foot { display: flex; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; }
+    .foot a { color: var(--muted); text-decoration: none; }
+    .foot a:hover { color: var(--accent-hover); }
+    @media (max-width: 720px) {
+      .grid { grid-template-columns: 1fr; }
+      nav { gap: 14px; }
+      .hero { padding-top: 30px; }
+      .steps li { padding-left: 62px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .btn { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="bar">
+    <div class="wrap bar-in">
+      <span class="brand">LightSeeAI</span>
+      <nav aria-label="Main">
+        <a href="#install">Install</a>
+        <a href="https://github.com/Yok333/LightSeeAI/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/Yok333/LightSeeAI">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <img class="logo" src="logo.png" width="1412" height="885" alt="LightSeeAI — SHOOT · SIGN · SHARE">
+      <h1 class="sr-only">LightSeeAI — SHOOT · SIGN · SHARE</h1>
+      <p class="lead">Publish photos to Instagram from Windows, with a white border and your signature.</p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/Yok333/LightSeeAI/releases/latest/download/LightSeeAI-Setup.exe">Download LightSeeAI for Windows</a>
+        <a class="btn ghost" href="https://github.com/Yok333/LightSeeAI/releases/latest">All files and versions</a>
+      </div>
+      <p class="meta">Windows 10 or 11 · Free and open source (MIT) · No account on our servers</p>
+    </section>
+
+    <figure class="shot">
+      <img src="screenshot.png" width="1912" height="999" alt="The LightSeeAI window with three photos, the preview with the white border and the signature, the post text and the publish options">
+      <figcaption>The LightSeeAI window: your photos, the preview with the white border and the signature, the text of the post, and the publish options.</figcaption>
+    </figure>
+
+    <section id="install" class="steps">
+      <h2>Install in three steps</h2>
+      <ol>
+        <li><strong>Download the installer.</strong> Press <em>Download LightSeeAI for Windows</em>. Your browser saves <code>LightSeeAI-Setup.exe</code>.</li>
+        <li><strong>Run it and press Install.</strong> No administrator is needed. The app goes in your own folder and makes a shortcut on the Desktop and in the Start menu.</li>
+        <li><strong>Open LightSeeAI.</strong> Connect your Instagram account, add photos, write the text and press <em>Publish</em>.</li>
+      </ol>
+      <div class="note">
+        <p><strong>Windows says “Windows protected your PC”?</strong> Press <em>More info</em>, then <em>Run anyway</em>. The program has no digital signature yet, so Windows SmartScreen shows this warning the first time.</p>
+        <p><strong>More in the same release:</strong> <code>LightSeeAI.exe</code> runs the app without installing it. <code>LightSeeAI-Lightroom.zip</code> has the Lightroom Classic plugin and its steps.</p>
+        <p><strong>Coming from SnaplyAI?</strong> Install LightSeeAI and open it once. The app moves your photos, texts, settings and session to the new folder automatically.</p>
+      </div>
+    </section>
+
+    <section class="features">
+      <h2>What it does</h2>
+      <div class="grid">
+        <article>
+          <h3>A frame for every photo</h3>
+          <p>Square photos with a white border, the Polaroid style and your signature as text or your own image.</p>
+        </article>
+        <article>
+          <h3>Edit in the preview</h3>
+          <p>Light, colour, presets, filters, straighten, retouch and a histogram. Undo, redo and apply a look to all photos.</p>
+        </article>
+        <article>
+          <h3>AI captions</h3>
+          <p>Captions and hashtags from the photo, with a small offline model, the demo engine or your own OpenAI-compatible key.</p>
+        </article>
+        <article>
+          <h3>Auto post and stories</h3>
+          <p>Post feed posts or stories by themselves on the days and times you choose, from a watched folder.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap foot">
+      <span>LightSeeAI — SHOOT · SIGN · SHARE</span>
+      <span>
+        <a href="https://github.com/Yok333/LightSeeAI">GitHub</a> ·
+        <a href="https://github.com/Yok333/LightSeeAI/blob/main/CHANGELOG.md">Changelog</a> ·
+        <a href="https://github.com/Yok333/LightSeeAI/blob/main/LICENSE">MIT License</a>
+      </span>
+    </div>
+  </footer>
+</body>
+</html>

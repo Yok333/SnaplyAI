@@ -16,6 +16,8 @@ version at the top of the window, and tells you when a newer one is on GitHub.
 
 ## Download and install
 
+Short page: <https://yok333.github.io/LightSeeAI/>.
+
 1. Open the [latest release](../../releases/latest).
 2. Download **`LightSeeAI-Setup.exe`**.
 3. Run it and press **Install**. The app goes in your own folder, with no
@@ -23,6 +25,8 @@ version at the top of the window, and tells you when a newer one is on GitHub.
 4. Open **LightSeeAI** from the Start menu or from the Desktop.
 
 **`LightSeeAI.exe`**, in the same release, runs the app without installing it.
+**`LightSeeAI-Lightroom.zip`**, in the same release, is the Lightroom Classic
+plugin with its steps in `INSTALL_LIGHTROOM.txt`.
 
 ### Coming from SnaplyAI
 
@@ -133,7 +137,8 @@ new programs that few people have downloaded yet.
   window and "Big preview" fit the screen.
 - "Start with Windows (minimized to tray)", so the auto post and the
   weekly backup work even when the window is closed.
-- Lightroom Classic plugin, to send the selected photo to LightSeeAI.
+- Lightroom Classic plugin, to send the selected photo to LightSeeAI. It comes
+  in the release as `LightSeeAI-Lightroom.zip`.
 
 Your user and your password go only to Instagram. LightSeeAI saves the session and,
 if you tick the box, the password in your computer, in the `datos` folder, with
@@ -390,5 +395,5 @@ same test with the installer it just built, before it publishes the release.
 MIT. See [LICENSE](LICENSE). You can use it, change it and sell it, if you keep
 the copyright notice.
 
-The full instructions and the steps of the Lightroom plugin are in
-[README.txt](README.txt).
+The full instructions are in [README.txt](README.txt). The Lightroom plugin
+and its steps are in `LightSeeAI-Lightroom.zip` in each release.

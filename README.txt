@@ -20,6 +20,9 @@ Download the two programs from the Releases page of the project on GitHub.
    C:\Users\YourName\AppData\Local\Programs\LightSeeAI
 4. Open LightSeeAI from the Desktop or from the Start menu.
 
+The release also has "LightSeeAI-Lightroom.zip": the Lightroom Classic plugin
+with its steps in "INSTALL_LIGHTROOM.txt".
+
 To remove it, open Windows Settings, then Apps, then LightSeeAI, then Uninstall.
 Windows asks if you also want to delete the saved data.
 
@@ -827,8 +830,10 @@ The "Stop" button also stops the retry wait.
 
 Lightroom Classic (one click)
 -----------------------------
-The folder "integracion_lightroom" has an export plugin. When Lightroom
-finishes exporting, it opens the app with those photos loaded.
+The file "LightSeeAI-Lightroom.zip" in the release has an export plugin and
+its steps in "INSTALL_LIGHTROOM.txt". When Lightroom finishes exporting, the
+plugin opens the app with those photos loaded. You can also use the folder
+"integracion_lightroom" of the project.
 
 Install it once:
 

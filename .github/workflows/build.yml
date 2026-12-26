@@ -104,6 +104,10 @@ jobs:
           cp dist/LightSeeAI.exe salida/LightSeeAI.exe
           cp "dist/LightSeeAI Setup.exe" salida/LightSeeAI-Setup.exe
 
+      - name: Lightroom plugin ZIP
+        shell: bash
+        run: python empaquetar_lightroom.py salida/LightSeeAI-Lightroom.zip
+
       # Opcional: firma los dos programas. Hace falta un certificado, ver SIGNING.md.
       - name: Sign the programs (only with a certificate)
         if: env.PFX != ''
@@ -126,7 +130,7 @@ jobs:
         run: |
           cd salida
           # sha256sum marca los archivos con *: sale un nombre como *LightSeeAI.exe.
-          sha256sum LightSeeAI.exe LightSeeAI-Setup.exe | sed 's/ \*/  /' | tee ../SUMAS.txt
+          sha256sum LightSeeAI.exe LightSeeAI-Setup.exe LightSeeAI-Lightroom.zip | sed 's/ \*/  /' | tee ../SUMAS.txt
           cat ../SUMAS.txt
 
       # El mismo humo de PRUEBA_RELEASE.md corre antes de publicar: si falla
@@ -151,6 +155,8 @@ jobs:
             echo
             echo '**Windows may say "Windows protected your PC"** the first time, because the program has no digital signature. Press **More info**, then **Run anyway**.'
             echo
+            echo '**Lightroom Classic plugin:** download `LightSeeAI-Lightroom.zip`, unzip it and follow `INSTALL_LIGHTROOM.txt` inside, or read the README.'
+            echo
             echo '**You need** Windows 10 or 11 and your own Instagram account. LightSeeAI logs in as you, so Instagram can ask you to confirm the login the first time.'
             echo
             echo '## Check that the file arrived complete (SHA256)'
@@ -173,7 +179,7 @@ jobs:
             echo
             echo 'All the notes are in the README: https://github.com/${{ github.repository }}'
           } > notas.md
-          gh release create "$GITHUB_REF_NAME" salida/LightSeeAI-Setup.exe salida/LightSeeAI.exe SUMAS.txt \
+          gh release create "$GITHUB_REF_NAME" salida/LightSeeAI-Setup.exe salida/LightSeeAI.exe salida/LightSeeAI-Lightroom.zip SUMAS.txt \
             --title "LightSeeAI ${GITHUB_REF_NAME#v}" --notes-file notas.md
 
       - name: Keep the programs
@@ -182,4 +188,5 @@ jobs:
           name: lightseeai-windows
           path: |
             salida/*.exe
+            salida/*.zip
             SUMAS.txt

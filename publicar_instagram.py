@@ -13,6 +13,7 @@ import io
 import json
 import math
 import os
+import platform
 import queue
 import random
 import re
@@ -23,6 +24,8 @@ import tempfile
 import time
 import threading
 import traceback
+import urllib.parse
+import webbrowser
 import zipfile
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -148,6 +151,8 @@ TEXTOS_FILE = DATA_DIR / "textos.json"
 ACTIVIDAD_FILE = DATA_DIR / "actividad.txt"
 ERROR_LOG_FILE = DATA_DIR / "error.log"
 ERROR_LOG_MAX = 200_000      # bytes antes de pasar el registro a error.old.log
+INFORME_LINEAS = 30          # ultimas lineas de error.log en el informe
+INFORME_MAX = 2500           # caracteres de error.log en el informe
 ENTRADA_FILE = DATA_DIR / "entrada.txt"
 
 
@@ -361,6 +366,7 @@ VERSION = "2.7"
 URL_WEB = "https://github.com/Yok333/LightSeeAI"
 URL_RELEASES = URL_WEB + "/releases"
 URL_ULTIMA_VERSION = "https://api.github.com/repos/Yok333/LightSeeAI/releases/latest"
+URL_ISSUES = URL_WEB + "/issues/new"
 ICONO = "icono.ico"
 LOGO = "logo.png"
 ACENTO_CLARO = "#5cd8f0"
@@ -1253,6 +1259,71 @@ def registrar_error(origen, error=None):
     except OSError:
         return None
     return archivo
+
+
+TITULO_INFORME = f"Problem with LightSeeAI {VERSION}"
+_INFORME_SECRETO = re.compile(
+    r"(?i)\b([a-z0-9_-]*(?:password|passwd|pwd|sessionid|session_id|"
+    r"csrftoken|csrf|token|authorization|cookie|secret|api[_-]?key)[a-z0-9_-]*)"
+    r"(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
+)
+_INFORME_BEARER = re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/-]+=*")
+_INFORME_USUARIO = re.compile(r"(?i)([a-z]:\\users\\)[^\\\s]+")
+
+
+def limpiar_informe(texto):
+    """Quita del informe la contraseña, la sesión y el nombre de usuario."""
+    limpio = _INFORME_BEARER.sub(r"\1 <hidden>", texto or "")
+    limpio = _INFORME_SECRETO.sub(r"\1\2<hidden>", limpio)
+    return _INFORME_USUARIO.sub(r"\1<user>", limpio)
+
+
+def texto_informe_problema(ruta=None, sistema=None):
+    """Informe para GitHub: version, sistema y ultimas lineas de error.log.
+
+    No lleva la contraseña ni la sesión: los valores parecidos a secretos
+    se cambian por <hidden> y el nombre de la carpeta de usuario por <user>.
+    """
+    ruta = Path(ruta) if ruta else Path(ERROR_LOG_FILE)
+    if not sistema:
+        sistema = (
+            f"{platform.system()} {platform.release()} "
+            f"({platform.version()})"
+        )
+    python = ".".join(str(parte) for parte in sys.version_info[:3])
+    try:
+        contenido = ruta.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        contenido = ""
+    lineas = contenido.splitlines()[-INFORME_LINEAS:]
+    errores = "\n".join(lineas).strip()
+    recortado = False
+    if len(errores) > INFORME_MAX:
+        errores = errores[-INFORME_MAX:]
+        recortado = True
+    if errores:
+        errores = limpiar_informe(errores)
+        if recortado:
+            errores = "[Earlier lines left out]\n" + errores
+        bloque = f"```\n{errores}\n```"
+    else:
+        bloque = "No errors in error.log."
+    return (
+        "### What happened\n\n"
+        "Describe what you did and what you expected.\n\n"
+        "### Details\n\n"
+        f"- LightSeeAI version: {VERSION}\n"
+        f"- System: {sistema}\n"
+        f"- Python: {python}\n\n"
+        "### Last lines of error.log\n\n"
+        f"{bloque}\n"
+    )
+
+
+def url_informe_github(titulo, cuerpo):
+    """Direccion de GitHub para abrir un issue nuevo con el informe."""
+    consulta = urllib.parse.urlencode({"title": titulo, "body": cuerpo})
+    return f"{URL_ISSUES}?{consulta}"
 
 
 def _avisar_error(titulo, texto, raiz=None):
@@ -2178,6 +2249,7 @@ class App:
         self.hashtags_turno = 0
         self.export_calidad = 92
         self._ventana_hashtags = None
+        self._ventana_problema = None
         self._ventana_revision = None
         self.detener = threading.Event()
         self._transporte_simple = False
@@ -2527,6 +2599,11 @@ class App:
             cabecera, text="Setup guide", command=self.abrir_asistente,
         )
         self.boton_asistente.pack(side="left", padx=(14, 0))
+        self.boton_problema = ttk.Button(
+            cabecera, text="Report a problem",
+            command=self.abrir_informe_problema,
+        )
+        self.boton_problema.pack(side="left", padx=(8, 0))
         self.boton_actualizar = ttk.Button(
             cabecera, text="Update", style="Acento.TButton",
             command=self.instalar_actualizacion,
@@ -3815,6 +3892,108 @@ class App:
         except tk.TclError:
             return
         self.abrir_asistente(0)
+
+    def abrir_informe_problema(self):
+        """Ventana para ver el informe de un fallo y abrir un issue en GitHub."""
+        if self._ventana_problema is not None:
+            try:
+                if self._ventana_problema.winfo_exists():
+                    self._ventana_problema.deiconify()
+                    self._ventana_problema.lift()
+                    self._ventana_problema.focus_force()
+                    return
+            except tk.TclError:
+                pass
+        ventana, marco = self._ventana_secundaria("Report a problem")
+        self._ventana_problema = ventana
+        aviso = tk.Label(
+            marco,
+            text=(
+                "LightSeeAI puts the app version, your Windows version and the "
+                "last lines of error.log here. Read the report and remove "
+                "anything you do not want to share. It has no password and "
+                "no session."
+            ),
+            bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 9), justify="left",
+            wraplength=540, anchor="w",
+        )
+        aviso.grid(row=2, column=0, sticky="w", pady=(0, 10))
+        tk.Label(marco, text="Title", bg=TARJETA, fg=TEXTO,
+                 font=(FUENTE, 9, "bold")).grid(row=3, column=0, sticky="w")
+        var_titulo = tk.StringVar(value=TITULO_INFORME)
+        ttk.Entry(marco, textvariable=var_titulo).grid(
+            row=4, column=0, sticky="ew", pady=(3, 10)
+        )
+        area = ScrolledText(
+            marco, height=15, width=66, wrap="word", bg=TARJETA_ALT,
+            fg=TEXTO, relief="flat", bd=0, font=(FUENTE, 10), padx=8, pady=6,
+        )
+        area.grid(row=5, column=0, sticky="nsew")
+        area.insert("1.0", texto_informe_problema())
+        self._menu_de_texto(area)
+        etiqueta_aviso = tk.Label(
+            marco, text="", bg=TARJETA, fg=TEXTO_SUAVE, font=(FUENTE, 8),
+            justify="left", wraplength=540, anchor="w",
+        )
+        etiqueta_aviso.grid(row=6, column=0, sticky="w", pady=(8, 0))
+        botones = tk.Frame(marco, bg=TARJETA)
+        botones.grid(row=7, column=0, sticky="ew", pady=(10, 0))
+
+        def cerrar():
+            self._ventana_problema = None
+            ventana.destroy()
+
+        def copiar():
+            titulo = var_titulo.get().strip() or TITULO_INFORME
+            cuerpo = area.get("1.0", "end").strip()
+            self.raiz.clipboard_clear()
+            self.raiz.clipboard_append(f"{titulo}\n\n{cuerpo}")
+            self.raiz.update()
+            etiqueta_aviso.configure(
+                text="Report copied. Paste it in a new issue on GitHub."
+            )
+
+        def abrir():
+            titulo = var_titulo.get().strip() or TITULO_INFORME
+            cuerpo = area.get("1.0", "end").strip()
+            url = url_informe_github(titulo, cuerpo)
+            if len(url) > 7000:
+                etiqueta_aviso.configure(
+                    text=(
+                        "The report is too long for a link. Press «Copy report» "
+                        "and paste it in a new issue on GitHub."
+                    )
+                )
+                return
+            try:
+                abierto = webbrowser.open(url)
+            except Exception:  # noqa: BLE001 - sin navegador, se copia el texto
+                abierto = False
+            if abierto:
+                etiqueta_aviso.configure(
+                    text=(
+                        "Your browser opens the GitHub issue page. Check the "
+                        "text and press «Submit new issue»."
+                    )
+                )
+            else:
+                etiqueta_aviso.configure(
+                    text=(
+                        "The browser could not open. Press «Copy report» and "
+                        "paste it in a new issue on GitHub."
+                    )
+                )
+
+        ttk.Button(botones, text="Copy report", command=copiar).pack(
+            side="left"
+        )
+        ttk.Button(botones, text="Close", command=cerrar).pack(side="right")
+        ttk.Button(
+            botones, text="Open GitHub issue", command=abrir,
+            style="Acento.TButton",
+        ).pack(side="right", padx=(0, 8))
+        ventana.protocol("WM_DELETE_WINDOW", cerrar)
+        ventana.bind("<Escape>", lambda _e: cerrar())
 
     def abrir_asistente(self, paso=0):
         """Abre el repaso de primera vez, o lo trae al frente si ya esta."""

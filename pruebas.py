@@ -32,6 +32,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageStat
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import publicar_instagram as pi  # noqa: E402
 import instalador as ins  # noqa: E402
+import empaquetar_lightroom as lr  # noqa: E402
 
 EFECTOS_ESPERADOS = [
     "vineta", "grano", "resplandor", "fuga_luz", "split_toning",
@@ -6075,6 +6076,38 @@ class PruebaVentanaPrincipal(BaseConFalsos):
                     self.assertEqual(app._preguntar_cierre(), esperado)
         self.assertEqual(self._ventanas(), [])
 
+    def test_boton_reportar_problema_abre_ventana_y_github(self):
+        app = self.app
+        self.assertEqual(
+            str(app.boton_problema.cget("text")), "Report a problem"
+        )
+        app.boton_problema.invoke()
+        self.raiz.update_idletasks()
+        ventana = next(
+            (v for v in self._ventanas() if v.title() == "Report a problem"),
+            None,
+        )
+        self.assertIsNotNone(ventana)
+        area = self.buscar(ventana, tk.Text)
+        self.assertIsNotNone(area)
+        self.assertIn(
+            f"LightSeeAI version: {pi.VERSION}", area.get("1.0", "end")
+        )
+        self.buscar(ventana, ttk.Button, "Copy report").invoke()
+        self.assertIn("Problem with LightSeeAI", self.raiz.clipboard_get())
+        with mock.patch.object(pi.webbrowser, "open", return_value=True) as abrir:
+            self.buscar(ventana, ttk.Button, "Open GitHub issue").invoke()
+        abrir.assert_called_once()
+        self.assertTrue(abrir.call_args[0][0].startswith(pi.URL_ISSUES))
+        app.abrir_informe_problema()
+        self.raiz.update_idletasks()
+        cuantas = len([
+            v for v in self._ventanas() if v.title() == "Report a problem"
+        ])
+        self.assertEqual(cuantas, 1)
+        self.buscar(ventana, ttk.Button, "Close").invoke()
+        self.assertIsNone(app._ventana_problema)
+
     def test_cerrar_con_cancelar_no_cierra(self):
         app = self.app
         with mock.patch.object(app, "_preguntar_cierre",
@@ -6290,6 +6323,50 @@ class PruebaErrores(unittest.TestCase):
             "RuntimeError: sin pantalla", self.log.read_text(encoding="utf-8")
         )
 
+    def test_informe_problema_lleva_version_sistema_y_ultimas_lineas(self):
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        lineas = [f"linea vieja {i}" for i in range(60)] + [
+            "password=hunter2",
+            'sessionid: "abc123"',
+            "Authorization: Bearer tok_xyz",
+            r'  File "C:\Users\Franc\AppData\Local\Programs\LightSeeAI"',
+            "ValueError: ultimo fallo",
+        ]
+        self.log.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+        texto = pi.texto_informe_problema(sistema="Windows 11 (10.0.26100)")
+        self.assertIn(f"LightSeeAI version: {pi.VERSION}", texto)
+        self.assertIn("System: Windows 11 (10.0.26100)", texto)
+        self.assertIn(f"Python: {pi.sys.version_info[0]}.", texto)
+        self.assertIn("ValueError: ultimo fallo", texto)
+        self.assertIn("linea vieja 50", texto)
+        self.assertNotIn("linea vieja 34", texto)
+        self.assertIn(r"C:\Users\<user>\AppData", texto)
+        self.assertIn("password=<hidden>", texto)
+        self.assertIn("sessionid: <hidden>", texto)
+        self.assertNotIn("hunter2", texto)
+        self.assertNotIn("abc123", texto)
+        self.assertNotIn("tok_xyz", texto)
+        self.assertNotIn("Franc", texto)
+
+    def test_informe_problema_recorta_log_muy_largo(self):
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        self.log.write_text("x" * (pi.INFORME_MAX + 500), encoding="utf-8")
+        texto = pi.texto_informe_problema()
+        self.assertIn("[Earlier lines left out]", texto)
+        self.assertNotIn("x" * (pi.INFORME_MAX + 1), texto)
+
+    def test_informe_problema_sin_error_log(self):
+        texto = pi.texto_informe_problema(self._tmp / "no_existe.log")
+        self.assertIn("No errors in error.log.", texto)
+        self.assertIn(f"LightSeeAI version: {pi.VERSION}", texto)
+        self.assertIn("System: ", texto)
+
+    def test_url_informe_github_codifica_titulo_y_cuerpo(self):
+        url = pi.url_informe_github("Falla con & acento", "Linea 1\nLinea 2")
+        self.assertTrue(url.startswith(pi.URL_ISSUES + "?title="))
+        self.assertIn("Falla+con+%26+acento", url)
+        self.assertIn("Linea+1%0ALinea+2", url)
+
 
 class PruebaHistogramaDatos(unittest.TestCase):
     """Histograma de la foto y aviso de luces y sombras cortadas."""
@@ -6474,6 +6551,26 @@ class PruebaDpi(unittest.TestCase):
         app = SimpleNamespace(_escala=1.5)
         self.assertEqual(pi.App._px(app, 366), 549)
         self.assertEqual(pi.App._px(app, 0), 1)
+
+
+class PruebaZipLightroom(unittest.TestCase):
+    """El ZIP de la release lleva el plugin y las instrucciones."""
+
+    def test_zip_lleva_plugin_e_instrucciones_sin_ruta_local(self):
+        with tempfile.TemporaryDirectory(prefix="lightsee_zip_") as carpeta:
+            destino = lr.crear_zip(Path(carpeta) / "LightSeeAI-Lightroom.zip")
+            with zipfile.ZipFile(destino) as comprimido:
+                self.assertIsNone(comprimido.testzip())
+                nombres = set(comprimido.namelist())
+                self.assertIn("PublicarEnInstagram.lrplugin/Info.lua", nombres)
+                self.assertIn(
+                    "PublicarEnInstagram.lrplugin/PublicarEnInstagram.lua",
+                    nombres,
+                )
+                self.assertIn("INSTALL_LIGHTROOM.txt", nombres)
+                self.assertFalse(
+                    [n for n in nombres if n.endswith("ruta_app.txt")]
+                )
 
 
 if __name__ == "__main__":
